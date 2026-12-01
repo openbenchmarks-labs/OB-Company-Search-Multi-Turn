@@ -1,6 +1,7 @@
 """Offline search and native fetch contracts for You highlights/core."""
 import json
 import os
+import socket
 import unittest
 from unittest.mock import patch
 
@@ -28,8 +29,9 @@ class YouContracts(unittest.TestCase):
                 call_result = tool_api.VendorCall(status="ok", latency_ms=1, raw_request={},
                     raw_response=[{"url": "https://example.com", "markdown": "Page"}],
                     error=None, attempts=[], cost_usd=None)
-                with patch.object(tool_api, "request", return_value=call_result) as call:
+                with patch.object(tool_api, "request", return_value=call_result) as call,                         patch.object(search_tools.socket, "getaddrinfo", side_effect=_public_address) as resolve:
                     result = search_tools.fetch(arm, "https://example.com", objective="question")
+                    resolve.assert_called_once_with("example.com", 443)
                     self.assertEqual(result.page["text"], "Page")
                     self.assertEqual(call.call_args.kwargs["url"], "https://ydc-index.io/v1/contents")
                     self.assertEqual(call.call_args.kwargs["body"], {
@@ -55,6 +57,11 @@ class YouContracts(unittest.TestCase):
 
     def test_plain_you_not_in_roster(self):
         self.assertNotIn("you", search_tools.VENDORS)
+
+
+def _public_address(host: str, port: int) -> list[tuple]:
+    """A fixed public address, so the public-URL check runs without a DNS lookup."""
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", port))]
 
 
 class _Response:
