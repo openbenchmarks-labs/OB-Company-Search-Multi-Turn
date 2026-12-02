@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urldefrag
 
 from .search_tools import VENDORS, fetch, objective_search, search
-from .tool_api import VendorCall
+from .tool_api import VendorCall, connect_ms
 
 
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -398,6 +398,7 @@ def run_agent(
     ]
     allowed_fetch_urls: set[str] = set()
     result = AgentResult(question, vendor_key, "", "error", None, 0)
+    connect_before = connect_ms()
     started = time.perf_counter()
     try:
         for turn_zero in range(config.max_turns):
@@ -529,7 +530,7 @@ def run_agent(
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
         result.stop_reason = exc.reason if isinstance(exc, StopTool) else None
-    result.latency_ms = round((time.perf_counter() - started) * 1000)
+    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before))
     try:
         result.model_cost_usd = _model_cost(
             config,
