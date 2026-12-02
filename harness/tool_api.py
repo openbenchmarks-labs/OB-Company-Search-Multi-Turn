@@ -8,10 +8,12 @@ custom fetch in custom_fetch.py when its setup says so.
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import requests
 import yaml
@@ -23,6 +25,26 @@ RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 # every later call to the tool fails the same way.
 ACCOUNT_STATUS = {401, 402, 432, 433}
 _SITE_INCLUDE_RE = re.compile(r"(?<![-\w])site:([^\s]+)", re.I)
+
+_SESSIONS: dict[str, requests.Session] = {}
+_SESSIONS_LOCK = threading.Lock()
+
+
+def session_for(url: str) -> requests.Session:
+    """The kept-open session for the URL's host. Its first use opens the connection with an untimed HEAD request,
+    so a timed call pays no DNS, TCP or TLS setup."""
+    parts = urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    with _SESSIONS_LOCK:
+        session = _SESSIONS.get(origin)
+        if session is None:
+            session = requests.Session()
+            try:
+                session.head(origin, timeout=10, allow_redirects=False)
+            except requests.RequestException:
+                pass
+            _SESSIONS[origin] = session
+    return session
 
 
 @dataclass(frozen=True)
@@ -115,9 +137,10 @@ def request(
     params: dict[str, Any] | None = None,
     timeout: int = 90,
     retries: int = 3,
-    request_fn: Callable[..., Any] = requests.request,
+    request_fn: Callable[..., Any] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> VendorCall:
+    request_fn = request_fn or session_for(url).request
     started = time.perf_counter()
     attempts: list[dict[str, Any]] = []
     payload: Any = None
