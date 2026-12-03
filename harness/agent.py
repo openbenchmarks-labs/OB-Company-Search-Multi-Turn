@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urldefrag
 
 from .search_tools import VENDORS, fetch, objective_search, search
-from .tool_api import VendorCall
+from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall
 
 
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -139,20 +139,6 @@ COMPANY_SET_SCHEMA = {
     "required": ["companies"],
     "additionalProperties": False,
 }
-
-
-class StopTool(RuntimeError):
-    """A failure every later trial would repeat: the runner stops the tool, and a resumed run retries the trial."""
-
-    reason = ""
-
-
-class VendorAccountError(StopTool):
-    reason = "tool key refused or out of credit"
-
-
-class ModelCallError(StopTool):
-    reason = "model call failed"
 
 
 @dataclass(frozen=True)

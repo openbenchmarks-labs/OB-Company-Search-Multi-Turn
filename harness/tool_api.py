@@ -65,6 +65,24 @@ class VendorCall:
         return bool(self.attempts) and self.attempts[-1].get("status_code") in ACCOUNT_STATUS
 
 
+class StopTool(RuntimeError):
+    """A failure every later trial would repeat: the runner stops the tool, and a resumed run retries the trial."""
+
+    reason = ""
+
+
+class VendorAccountError(StopTool):
+    reason = "tool key refused or out of credit"
+
+
+class ModelCallError(StopTool):
+    reason = "model call failed"
+
+
+class OurSideError(StopTool):
+    reason = "our side failed"
+
+
 def tool_config(tool: str) -> dict[str, Any]:
     return yaml.safe_load((TOOLS_DIR / f"{tool}.yaml").read_text(encoding="utf-8"))
 
@@ -118,7 +136,6 @@ def request(
     request_fn: Callable[..., Any] = requests.request,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> VendorCall:
-    started = time.perf_counter()
     attempts: list[dict[str, Any]] = []
     payload: Any = None
     error: str | None = None
@@ -153,7 +170,7 @@ def request(
         sleep_fn(min(2 ** (attempt - 1), 8))
     return VendorCall(
         status="ok" if error is None else "error",
-        latency_ms=round((time.perf_counter() - started) * 1000),
+        latency_ms=attempts[-1]["latency_ms"],
         raw_request={
             "method": method,
             "url": url,
