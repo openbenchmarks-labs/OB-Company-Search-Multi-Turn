@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness.agent import AgentConfig, AgentResult, run_agent
+from harness.agent import AgentConfig, AgentResult, model_cost_from_responses, run_agent
 from harness.dataset import SCHEMA_VERSION, content_sha256, entity_key
 from harness.runner import RunnerConfig, execute, runner_plan
 from harness.tool_api import VendorCall
@@ -268,7 +268,7 @@ class FakeResponse:
         self.usage = FakeUsage()
 
     def model_dump(self, **_: object) -> dict:
-        return {"output": [], "output_text": self.output_text}
+        return {"model": "gpt-5.6-sol", "output": [], "output_text": self.output_text}
 
 
 class FakeResponses:
@@ -284,6 +284,29 @@ class FakeResponses:
 class FakeClient:
     def __init__(self, responses: list[FakeResponse] | None = None) -> None:
         self.responses = FakeResponses(responses)
+
+
+class ServedModelPricingTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.config = AgentConfig(
+            model="gpt-5.6-sol",
+            model_input_usd_per_million=5.0,
+            model_cached_input_usd_per_million=0.5,
+            model_cache_write_usd_per_million=6.25,
+            model_output_usd_per_million=30.0,
+        )
+
+    def test_each_response_is_priced_at_the_model_that_served_it(self) -> None:
+        responses = [
+            {"model": "gpt-6.1-sol", "usage": {"input_tokens": 1_000_000, "output_tokens": 0}},
+            {"model": "gpt-5.6-sol", "usage": {"input_tokens": 1_000_000, "output_tokens": 0}},
+        ]
+        self.assertEqual(model_cost_from_responses(self.config, responses), 7.0)
+
+    def test_a_served_model_without_a_list_price_is_rejected(self) -> None:
+        responses = [{"model": "gpt-9-unknown", "usage": {"input_tokens": 1, "output_tokens": 0}}]
+        with self.assertRaises(ValueError):
+            model_cost_from_responses(self.config, responses)
 
 
 if __name__ == "__main__":

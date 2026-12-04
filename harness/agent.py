@@ -11,12 +11,18 @@ from typing import Any
 from urllib.parse import urldefrag
 
 from .search_tools import VENDORS, fetch, objective_search, search
-from .tool_api import VendorCall
+from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall, connect_ms
 
 
 DEFAULT_MODEL = "gpt-5.6-sol"
 DEFAULT_REASONING_EFFORT = "medium"
 REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
+# Standard list prices per million tokens: input, cached input, cache write (30-minute lifetime), output.
+# gpt-6.1-sol: openai.com/index/introducing-gpt-6-2-astra-sol and the prompt-caching guide (cache write 1.25x input).
+MODEL_LIST_PRICES: dict[str, tuple[float, float, float, float]] = {
+    "gpt-5.6-sol": (5.0, 0.5, 6.25, 30.0),
+    "gpt-6.1-sol": (2.0, 0.10, 2.50, 10.0),
+}
 PROTOCOL_VERSION = "company-research-agent-v2"
 OUTPUT_SCHEMA_VERSION = "company-set-v1"
 PARSER_VERSION = "structured-company-set-v1"
@@ -141,20 +147,6 @@ COMPANY_SET_SCHEMA = {
 }
 
 
-class StopTool(RuntimeError):
-    """A failure every later trial would repeat: the runner stops the tool, and a resumed run retries the trial."""
-
-    reason = ""
-
-
-class VendorAccountError(StopTool):
-    reason = "tool key refused or out of credit"
-
-
-class ModelCallError(StopTool):
-    reason = "model call failed"
-
-
 @dataclass(frozen=True)
 class AgentConfig:
     model: str = DEFAULT_MODEL
@@ -231,6 +223,7 @@ class AgentResult:
     cached_input_tokens: int = 0
     cache_write_input_tokens: int = 0
     output_tokens: int = 0
+    model_usage: dict[str | None, tuple[int, int, int, int]] = field(default_factory=dict)
     model_cost_usd: float | None = None
     # Objective-search calls where the agent left `objective` empty and the harness sent the query / question.
     objective_fallbacks: list[dict[str, Any]] = field(default_factory=list)
@@ -314,7 +307,7 @@ def _response_dict(response: Any) -> dict[str, Any]:
 
 
 def _usage(response: Any) -> tuple[int, int, int, int]:
-    usage = getattr(response, "usage", None)
+    usage = response.get("usage") if isinstance(response, dict) else getattr(response, "usage", None)
     if usage is None:
         return 0, 0, 0, 0
     if isinstance(usage, dict):
@@ -337,31 +330,48 @@ def _usage(response: Any) -> tuple[int, int, int, int]:
     )
 
 
-def _model_cost(
-    config: AgentConfig,
-    input_tokens: int,
-    cached_input_tokens: int,
-    cache_write_input_tokens: int,
-    output_tokens: int,
-) -> float | None:
-    rates = (
-        config.model_input_usd_per_million,
-        config.model_cached_input_usd_per_million,
-        config.model_cache_write_usd_per_million,
-        config.model_output_usd_per_million,
-    )
-    if any(rate is None for rate in rates):
-        return None
-    if cached_input_tokens + cache_write_input_tokens > input_tokens:
-        raise ValueError("cached and cache-write input tokens exceed total input tokens")
-    uncached_input_tokens = input_tokens - cached_input_tokens - cache_write_input_tokens
-    return round(
-        uncached_input_tokens * config.model_input_usd_per_million / 1_000_000
-        + cached_input_tokens * config.model_cached_input_usd_per_million / 1_000_000
-        + cache_write_input_tokens * config.model_cache_write_usd_per_million / 1_000_000
-        + output_tokens * config.model_output_usd_per_million / 1_000_000,
-        6,
-    )
+def _add_usage(model_usage: dict[str | None, tuple[int, int, int, int]], model: str | None, usage: tuple[int, int, int, int]) -> None:
+    prior = model_usage.get(model, (0, 0, 0, 0))
+    model_usage[model] = tuple(total + added for total, added in zip(prior, usage))
+
+
+def model_cost_from_responses(config: AgentConfig, responses: list[dict[str, Any]]) -> float | None:
+    model_usage: dict[str | None, tuple[int, int, int, int]] = {}
+    for response in responses:
+        _add_usage(model_usage, response.get("model"), _usage(response))
+    return _model_cost(config, model_usage)
+
+
+def _model_rates(config: AgentConfig, model: str | None) -> tuple[float | None, float | None, float | None, float | None]:
+    if model == config.model:
+        return (
+            config.model_input_usd_per_million,
+            config.model_cached_input_usd_per_million,
+            config.model_cache_write_usd_per_million,
+            config.model_output_usd_per_million,
+        )
+    if model in MODEL_LIST_PRICES:
+        return MODEL_LIST_PRICES[model]
+    raise ValueError(f"no list price for served model {model!r} (configured {config.model!r})")
+
+
+def _model_cost(config: AgentConfig, model_usage: dict[str | None, tuple[int, int, int, int]]) -> float | None:
+    total = 0.0
+    for model, (input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens) in model_usage.items():
+        rates = _model_rates(config, model)
+        if any(rate is None for rate in rates):
+            return None
+        if cached_input_tokens + cache_write_input_tokens > input_tokens:
+            raise ValueError("cached and cache-write input tokens exceed total input tokens")
+        input_rate, cached_rate, cache_write_rate, output_rate = rates
+        uncached_input_tokens = input_tokens - cached_input_tokens - cache_write_input_tokens
+        total += (
+            uncached_input_tokens * input_rate
+            + cached_input_tokens * cached_rate
+            + cache_write_input_tokens * cache_write_rate
+            + output_tokens * output_rate
+        ) / 1_000_000
+    return round(total, 6)
 
 
 def _flag_objective_fallback(result: AgentResult, tool: str, turn_index: int, call_index: int, target: str) -> None:
@@ -398,6 +408,7 @@ def run_agent(
     ]
     allowed_fetch_urls: set[str] = set()
     result = AgentResult(question, vendor_key, "", "error", None, 0)
+    connect_before = connect_ms()
     started = time.perf_counter()
     try:
         for turn_zero in range(config.max_turns):
@@ -432,7 +443,10 @@ def run_agent(
             except Exception as exc:  # noqa: BLE001 - our side, never the tool's miss
                 raise ModelCallError(f"{type(exc).__name__}: {exc}") from exc
             result.model_responses.append(_response_dict(response))
-            input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens = _usage(response)
+            served_model = result.model_responses[-1].get("model")
+            usage = _usage(response)
+            _add_usage(result.model_usage, served_model, usage)
+            input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens = usage
             result.input_tokens += input_tokens
             result.cached_input_tokens += cached_input_tokens
             result.cache_write_input_tokens += cache_write_input_tokens
@@ -513,6 +527,8 @@ def run_agent(
                     fetches_this_turn += 1
                     try:
                         vendor_call = fetch(vendor_key, url, objective=fetch_objective)
+                    except StopTool:
+                        raise
                     except Exception as exc:  # noqa: BLE001 - recorded, the trial continues
                         vendor_call = VendorCall("error", 0, {"url": url}, None, f"{type(exc).__name__}: {exc}", [], 0.0)
                     if fetch_fallback:
@@ -529,15 +545,9 @@ def run_agent(
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
         result.stop_reason = exc.reason if isinstance(exc, StopTool) else None
-    result.latency_ms = round((time.perf_counter() - started) * 1000)
+    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before))
     try:
-        result.model_cost_usd = _model_cost(
-            config,
-            result.input_tokens,
-            result.cached_input_tokens,
-            result.cache_write_input_tokens,
-            result.output_tokens,
-        )
+        result.model_cost_usd = _model_cost(config, result.model_usage)
     except ValueError as exc:
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
