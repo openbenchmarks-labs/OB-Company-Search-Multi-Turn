@@ -10,12 +10,17 @@ from __future__ import annotations
 import errno
 import re
 import socket
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 import yaml
 from urllib3.exceptions import NameResolutionError
 
@@ -27,6 +32,57 @@ LOCAL_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.EADDRNOTAVAIL})
 # every later call to the tool fails the same way.
 ACCOUNT_STATUS = {401, 402, 432, 433}
 _SITE_INCLUDE_RE = re.compile(r"(?<![-\w])site:([^\s]+)", re.I)
+
+_SESSIONS: dict[str, requests.Session] = {}
+_SESSIONS_LOCK = threading.Lock()
+_CONNECT = threading.local()
+
+
+def connect_ms() -> float:
+    """Milliseconds this thread has spent opening connections (DNS, TCP and TLS) so far. A timer subtracts the
+    change over the call it times, so no latency includes our connection setup, whichever call opens one."""
+    return getattr(_CONNECT, "ms", 0.0)
+
+
+def _timed(connection_cls: type) -> type:
+    class TimedConnection(connection_cls):
+        def connect(self) -> None:
+            started = time.perf_counter()
+            try:
+                super().connect()
+            finally:
+                _CONNECT.ms = connect_ms() + (time.perf_counter() - started) * 1000
+
+    return TimedConnection
+
+
+class _HTTPPool(HTTPConnectionPool):
+    ConnectionCls = _timed(HTTPConnection)
+
+
+class _HTTPSPool(HTTPSConnectionPool):
+    ConnectionCls = _timed(HTTPSConnection)
+
+
+class _TimedAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {"http": _HTTPPool, "https": _HTTPSPool}
+
+
+def session_for(url: str) -> requests.Session:
+    """The kept-open session for the URL's host, so calls reuse its connections."""
+    parts = urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    with _SESSIONS_LOCK:
+        session = _SESSIONS.get(origin)
+        if session is None:
+            session = requests.Session()
+            adapter = _TimedAdapter()
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
+            _SESSIONS[origin] = session
+    return session
 
 
 @dataclass(frozen=True)
@@ -158,13 +214,15 @@ def request(
     params: dict[str, Any] | None = None,
     timeout: int = 90,
     retries: int = 3,
-    request_fn: Callable[..., Any] = requests.request,
+    request_fn: Callable[..., Any] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> VendorCall:
+    request_fn = request_fn or session_for(url).request
     attempts: list[dict[str, Any]] = []
     payload: Any = None
     error: str | None = None
     for attempt in range(1, retries + 2):
+        connect_before = connect_ms()
         attempt_started = time.perf_counter()
         try:
             response = request_fn(
@@ -174,7 +232,7 @@ def request(
             attempts.append({
                 "attempt": attempt,
                 "status_code": response.status_code,
-                "latency_ms": round((time.perf_counter() - attempt_started) * 1000),
+                "latency_ms": round((time.perf_counter() - attempt_started) * 1000 - (connect_ms() - connect_before)),
             })
             if response.ok:
                 error = None
@@ -187,7 +245,7 @@ def request(
             attempts.append({
                 "attempt": attempt,
                 "status_code": None,
-                "latency_ms": round((time.perf_counter() - attempt_started) * 1000),
+                "latency_ms": round((time.perf_counter() - attempt_started) * 1000 - (connect_ms() - connect_before)),
                 "error": error,
             })
             if attempt > retries:
