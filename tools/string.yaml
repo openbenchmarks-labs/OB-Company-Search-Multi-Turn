@@ -1,0 +1,19 @@
+tool: string
+# Starter plan, the cheapest paid plan: $1.20 per 1,000 searches, one results page each. A page fetch is billed by the
+# route String takes for that page, from $0.25 to $4.80 per 1,000 (usestring.ai/pricing, read 4 Dec 2026); fetch_usd
+# is the dearest route, since the harness prices every fetch the same. String applies site: in the query itself, so
+# it stays as the agent wrote it.
+setups:
+  string:
+    provider_slug: string-search
+    provider_name: String
+    config_slug: string
+    endpoint: POST /v1/search engine=google
+    env_keys: [STRING_API_KEY]
+    native_fetch: true
+    fetch_endpoint: POST /v1/fetch format=markdown markdownMode=readable
+    fetch_kind: string_fetch
+    request_config: {engine: google}
+    pricing:
+      search_usd: 0.0012
+      fetch_usd: 0.0048
