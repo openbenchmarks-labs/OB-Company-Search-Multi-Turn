@@ -499,6 +499,8 @@ def run_agent(
                     fetches_this_turn += 1
                     try:
                         vendor_call = fetch(vendor_key, url, objective=fetch_objective)
+                    except StopTool:
+                        raise
                     except Exception as exc:  # noqa: BLE001 - recorded, the trial continues
                         vendor_call = VendorCall("error", 0, {"url": url}, None, f"{type(exc).__name__}: {exc}", [], 0.0)
                     if fetch_fallback:

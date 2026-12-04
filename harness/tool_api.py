@@ -7,7 +7,9 @@ custom fetch in custom_fetch.py when its setup says so.
 
 from __future__ import annotations
 
+import errno
 import re
+import socket
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -15,10 +17,12 @@ from typing import Any, Callable
 
 import requests
 import yaml
+from urllib3.exceptions import NameResolutionError
 
 TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
 REDACTED = "***REDACTED***"
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+LOCAL_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.EADDRNOTAVAIL})
 # The key is refused or the account is out of credit (Tavily: 432 plan limit, 433 pay-as-you-go limit):
 # every later call to the tool fails the same way.
 ACCOUNT_STATUS = {401, 402, 432, 433}
@@ -124,6 +128,27 @@ def json_or_text(response: Any) -> Any:
         return {"_raw": str(getattr(response, "text", ""))[:100_000]}
 
 
+def _our_side_failure(exc: BaseException) -> bool:
+    """A DNS failure or exhausted local sockets: the request never reached the vendor."""
+    pending: list[BaseException] = [exc]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (socket.gaierror, NameResolutionError)):
+            return True
+        if isinstance(current, OSError) and current.errno in LOCAL_ERRNOS:
+            return True
+        pending.extend(
+            cause
+            for cause in (current.__cause__, current.__context__, getattr(current, "reason", None), *current.args)
+            if isinstance(cause, BaseException)
+        )
+    return False
+
+
 def request(
     *,
     method: str,
@@ -166,6 +191,8 @@ def request(
                 "error": error,
             })
             if attempt > retries:
+                if _our_side_failure(exc):
+                    raise OurSideError(f"{type(exc).__name__}: {exc}") from exc
                 break
         sleep_fn(min(2 ** (attempt - 1), 8))
     return VendorCall(
