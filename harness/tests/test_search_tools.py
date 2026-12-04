@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import socket
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness.search_tools import (
@@ -12,7 +14,7 @@ from harness.search_tools import (
     read_page,
     search,
 )
-from harness.tool_api import VendorCall, split_site_filters
+from harness.tool_api import OurSideError, VendorCall, request, split_site_filters
 
 
 class SearchToolsTest(unittest.TestCase):
@@ -155,15 +157,29 @@ class SearchToolsTest(unittest.TestCase):
                 if vendor == "context":
                     self.assertEqual(parse_hits(vendor, payload, 10)[0]["snippet"], "one")
 
-    def test_an_unreadable_search_reply_is_a_failed_search_not_a_crash(self) -> None:
+    def test_an_unreadable_search_reply_is_ours_not_a_scored_miss(self) -> None:
         reply = VendorCall(
             status="ok", latency_ms=1, raw_request={}, raw_response={"results": "not a list"},
             error=None, attempts=[], cost_usd=None,
         )
-        with patch("harness.adapters.tavily.search", return_value=reply):
-            call = search("tavily_basic", "funding", max_results=10)
-        self.assertEqual((call.status, call.hits), ("error", []))
-        self.assertIn("unreadable search reply", call.error)
+        with patch("harness.adapters.tavily.search", return_value=reply), self.assertRaisesRegex(
+            OurSideError, "unreadable search reply"
+        ):
+            search("tavily_basic", "funding", max_results=10)
+
+    def test_a_dns_failure_on_the_last_try_is_ours_and_a_vendor_503_is_not(self) -> None:
+        def dns_down(**_: object) -> None:
+            raise socket.gaierror(8, "nodename nor servname provided, or not known")
+
+        def vendor_down(**_: object) -> SimpleNamespace:
+            return SimpleNamespace(status_code=503, ok=False, text="{}", json=lambda: {"error": "unavailable"})
+
+        with self.assertRaises(OurSideError):
+            request(method="GET", url="https://api.test/search", headers={}, retries=0,
+                    request_fn=dns_down, sleep_fn=lambda _s: None)
+        call = request(method="GET", url="https://api.test/search", headers={}, retries=0,
+                       request_fn=vendor_down, sleep_fn=lambda _s: None)
+        self.assertEqual((call.status, call.attempts[-1]["status_code"]), ("error", 503))
 
     def test_public_board_search_request_contracts(self) -> None:
         fixtures = {

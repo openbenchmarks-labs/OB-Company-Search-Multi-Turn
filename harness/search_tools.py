@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .custom_fetch import fetch_page
-from .tool_api import VendorCall, VendorSpec, load_setups
+from .tool_api import OurSideError, VendorCall, VendorSpec, load_setups
 
 # Each name is tools/<name>.yaml plus harness/adapters/<name>.py, in default run order.
 TOOLS = (
@@ -122,8 +122,11 @@ def search(vendor_key: str, query: str, *, max_results: int = 10, objective: str
     """`objective` reaches the adapter only on an objective_search API."""
     spec = VENDORS[vendor_key]
     adapter = _ADAPTER_BY_SETUP[vendor_key]
-    call = (adapter.search(spec, query, max_results, objective=objective) if objective_search(vendor_key)
-            else adapter.search(spec, query, max_results))
+    try:
+        call = (adapter.search(spec, query, max_results, objective=objective) if objective_search(vendor_key)
+                else adapter.search(spec, query, max_results))
+    except Exception as exc:
+        raise OurSideError(f"{vendor_key} search: {type(exc).__name__}: {exc}") from exc
     call.cost_usd = _cost(vendor_key, call, spec.search_unit_cost_usd)
     call.hits = []
     if call.status == "ok":
@@ -131,10 +134,8 @@ def search(vendor_key: str, query: str, *, max_results: int = 10, objective: str
         try:
             call.hits = dedupe(adapter.parse_hits(payload, max_results), max_results)
             call.knowledge = adapter.parse_knowledge(payload, max_results) if hasattr(adapter, "parse_knowledge") else None
-        except Exception as exc:  # noqa: BLE001
-            call.status = "error"
-            call.error = f"unreadable search reply: {type(exc).__name__}: {exc}"
-            call.hits = []
+        except Exception as exc:
+            raise OurSideError(f"unreadable search reply: {type(exc).__name__}: {exc}") from exc
     return call
 
 

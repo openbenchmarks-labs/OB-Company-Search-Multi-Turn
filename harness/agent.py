@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urldefrag
 
 from .search_tools import VENDORS, fetch, objective_search, search
-from .tool_api import VendorCall
+from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall
 
 
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -139,20 +139,6 @@ COMPANY_SET_SCHEMA = {
     "required": ["companies"],
     "additionalProperties": False,
 }
-
-
-class StopTool(RuntimeError):
-    """A failure every later trial would repeat: the runner stops the tool, and a resumed run retries the trial."""
-
-    reason = ""
-
-
-class VendorAccountError(StopTool):
-    reason = "tool key refused or out of credit"
-
-
-class ModelCallError(StopTool):
-    reason = "model call failed"
 
 
 @dataclass(frozen=True)
@@ -513,6 +499,8 @@ def run_agent(
                     fetches_this_turn += 1
                     try:
                         vendor_call = fetch(vendor_key, url, objective=fetch_objective)
+                    except StopTool:
+                        raise
                     except Exception as exc:  # noqa: BLE001 - recorded, the trial continues
                         vendor_call = VendorCall("error", 0, {"url": url}, None, f"{type(exc).__name__}: {exc}", [], 0.0)
                     if fetch_fallback:
