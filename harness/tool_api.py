@@ -7,22 +7,82 @@ custom fetch in custom_fetch.py when its setup says so.
 
 from __future__ import annotations
 
+import errno
 import re
+import socket
+import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 import yaml
+from urllib3.exceptions import NameResolutionError
 
 TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
 REDACTED = "***REDACTED***"
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+LOCAL_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.EADDRNOTAVAIL})
 # The key is refused or the account is out of credit (Tavily: 432 plan limit, 433 pay-as-you-go limit):
 # every later call to the tool fails the same way.
 ACCOUNT_STATUS = {401, 402, 432, 433}
 _SITE_INCLUDE_RE = re.compile(r"(?<![-\w])site:([^\s]+)", re.I)
+
+_SESSIONS: dict[str, requests.Session] = {}
+_SESSIONS_LOCK = threading.Lock()
+_CONNECT = threading.local()
+
+
+def connect_ms() -> float:
+    """Milliseconds this thread has spent opening connections (DNS, TCP and TLS) so far. A timer subtracts the
+    change over the call it times, so no latency includes our connection setup, whichever call opens one."""
+    return getattr(_CONNECT, "ms", 0.0)
+
+
+def _timed(connection_cls: type) -> type:
+    class TimedConnection(connection_cls):
+        def connect(self) -> None:
+            started = time.perf_counter()
+            try:
+                super().connect()
+            finally:
+                _CONNECT.ms = connect_ms() + (time.perf_counter() - started) * 1000
+
+    return TimedConnection
+
+
+class _HTTPPool(HTTPConnectionPool):
+    ConnectionCls = _timed(HTTPConnection)
+
+
+class _HTTPSPool(HTTPSConnectionPool):
+    ConnectionCls = _timed(HTTPSConnection)
+
+
+class _TimedAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args: Any, **kwargs: Any) -> None:
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {"http": _HTTPPool, "https": _HTTPSPool}
+
+
+def session_for(url: str) -> requests.Session:
+    """The kept-open session for the URL's host, so calls reuse its connections."""
+    parts = urlsplit(url)
+    origin = f"{parts.scheme}://{parts.netloc}"
+    with _SESSIONS_LOCK:
+        session = _SESSIONS.get(origin)
+        if session is None:
+            session = requests.Session()
+            adapter = _TimedAdapter()
+            session.mount("http://", adapter)
+            session.mount("https://", adapter)
+            _SESSIONS[origin] = session
+    return session
 
 
 @dataclass(frozen=True)
@@ -63,6 +123,24 @@ class VendorCall:
 
     def account_error(self) -> bool:
         return bool(self.attempts) and self.attempts[-1].get("status_code") in ACCOUNT_STATUS
+
+
+class StopTool(RuntimeError):
+    """A failure every later trial would repeat: the runner stops the tool, and a resumed run retries the trial."""
+
+    reason = ""
+
+
+class VendorAccountError(StopTool):
+    reason = "tool key refused or out of credit"
+
+
+class ModelCallError(StopTool):
+    reason = "model call failed"
+
+
+class OurSideError(StopTool):
+    reason = "our side failed"
 
 
 def tool_config(tool: str) -> dict[str, Any]:
@@ -106,6 +184,27 @@ def json_or_text(response: Any) -> Any:
         return {"_raw": str(getattr(response, "text", ""))[:100_000]}
 
 
+def _our_side_failure(exc: BaseException) -> bool:
+    """A DNS failure or exhausted local sockets: the request never reached the vendor."""
+    pending: list[BaseException] = [exc]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (socket.gaierror, NameResolutionError)):
+            return True
+        if isinstance(current, OSError) and current.errno in LOCAL_ERRNOS:
+            return True
+        pending.extend(
+            cause
+            for cause in (current.__cause__, current.__context__, getattr(current, "reason", None), *current.args)
+            if isinstance(cause, BaseException)
+        )
+    return False
+
+
 def request(
     *,
     method: str,
@@ -115,14 +214,15 @@ def request(
     params: dict[str, Any] | None = None,
     timeout: int = 90,
     retries: int = 3,
-    request_fn: Callable[..., Any] = requests.request,
+    request_fn: Callable[..., Any] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> VendorCall:
-    started = time.perf_counter()
+    request_fn = request_fn or session_for(url).request
     attempts: list[dict[str, Any]] = []
     payload: Any = None
     error: str | None = None
     for attempt in range(1, retries + 2):
+        connect_before = connect_ms()
         attempt_started = time.perf_counter()
         try:
             response = request_fn(
@@ -132,7 +232,7 @@ def request(
             attempts.append({
                 "attempt": attempt,
                 "status_code": response.status_code,
-                "latency_ms": round((time.perf_counter() - attempt_started) * 1000),
+                "latency_ms": round((time.perf_counter() - attempt_started) * 1000 - (connect_ms() - connect_before)),
             })
             if response.ok:
                 error = None
@@ -145,15 +245,17 @@ def request(
             attempts.append({
                 "attempt": attempt,
                 "status_code": None,
-                "latency_ms": round((time.perf_counter() - attempt_started) * 1000),
+                "latency_ms": round((time.perf_counter() - attempt_started) * 1000 - (connect_ms() - connect_before)),
                 "error": error,
             })
             if attempt > retries:
+                if _our_side_failure(exc):
+                    raise OurSideError(f"{type(exc).__name__}: {exc}") from exc
                 break
         sleep_fn(min(2 ** (attempt - 1), 8))
     return VendorCall(
         status="ok" if error is None else "error",
-        latency_ms=round((time.perf_counter() - started) * 1000),
+        latency_ms=attempts[-1]["latency_ms"],
         raw_request={
             "method": method,
             "url": url,

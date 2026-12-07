@@ -62,7 +62,7 @@ class _Response:
         self.output, self.output_text, self.usage = output, text, None
 
     def model_dump(self, **_: object) -> dict:
-        return {"output_text": self.output_text}
+        return {"model": "gpt-5.6-sol", "output_text": self.output_text}
 
 
 class _SearchOnceClient:

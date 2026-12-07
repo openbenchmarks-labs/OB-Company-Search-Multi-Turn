@@ -9,7 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from .agent import AgentConfig
+from .agent import MODEL_LIST_PRICES, AgentConfig
 from .custom_fetch import validate_playwright_installation
 from .model_client import build_openai_client
 from .runner import RESEARCH_MODES, RunnerConfig, execute, runner_plan
@@ -45,15 +45,31 @@ def main() -> int:
     parser.add_argument("--max-fetches", type=int, default=14)
     parser.add_argument("--max-fetches-per-turn", type=int, default=2)
     parser.add_argument("--max-output-tokens", type=int, default=6000)
-    parser.add_argument("--model-input-usd-per-million", type=float, default=5.0)
-    parser.add_argument("--model-cached-input-usd-per-million", type=float, default=0.5)
-    parser.add_argument("--model-cache-write-usd-per-million", type=float, default=6.25)
-    parser.add_argument("--model-output-usd-per-million", type=float, default=30.0)
+    parser.add_argument("--model-input-usd-per-million", type=float)
+    parser.add_argument("--model-cached-input-usd-per-million", type=float)
+    parser.add_argument("--model-cache-write-usd-per-million", type=float)
+    parser.add_argument("--model-output-usd-per-million", type=float)
     parser.add_argument("--retry-errors", action="store_true")
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--confirm-paid", action="store_true")
     args = parser.parse_args()
+    given = (
+        args.model_input_usd_per_million,
+        args.model_cached_input_usd_per_million,
+        args.model_cache_write_usd_per_million,
+        args.model_output_usd_per_million,
+    )
+    if all(price is None for price in given):
+        if args.model not in MODEL_LIST_PRICES:
+            parser.error(
+                f"no list price for model {args.model!r}: pass all four --model-*-usd-per-million prices"
+            )
+        prices = MODEL_LIST_PRICES[args.model]
+    elif any(price is None for price in given):
+        parser.error("pass all four --model-*-usd-per-million prices, or none to use the model's list price")
+    else:
+        prices = given
 
     env_file = args.env_file or (ROOT / ".env.local")
     load_dotenv(env_file)
@@ -73,10 +89,10 @@ def main() -> int:
             None if args.research_mode == "search_only" else args.max_fetches_per_turn
         ),
         max_output_tokens=args.max_output_tokens,
-        model_input_usd_per_million=args.model_input_usd_per_million,
-        model_cached_input_usd_per_million=args.model_cached_input_usd_per_million,
-        model_cache_write_usd_per_million=args.model_cache_write_usd_per_million,
-        model_output_usd_per_million=args.model_output_usd_per_million,
+        model_input_usd_per_million=prices[0],
+        model_cached_input_usd_per_million=prices[1],
+        model_cache_write_usd_per_million=prices[2],
+        model_output_usd_per_million=prices[3],
     )
     config = RunnerConfig(
         dataset_path=args.dataset.resolve(),

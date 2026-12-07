@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .agent import AgentConfig, result_manifest, run_agent
+from .agent import AgentConfig, model_cost_from_responses, result_manifest, run_agent
 from .answer_parser import parse_company_set
 from .dataset import load_artifact
 from .model_client import required_model_env
@@ -139,6 +139,18 @@ def _existing_is_complete(path: Path, retry_errors: bool) -> bool:
     return status == "ok" or (status == "error" and not retry_errors)
 
 
+def _reprice_saved(path: Path, agent: AgentConfig) -> None:
+    artifact = json.loads(path.read_text())
+    result = artifact["result"]
+    cost = model_cost_from_responses(agent, result["raw_model_response"]["responses"])
+    if result["model_cost_usd"] == cost:
+        return
+    result["model_cost_usd"] = cost
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(artifact, indent=2, ensure_ascii=False) + "\n")
+    temporary.replace(path)
+
+
 def _run_trial(
     *,
     client: Any,
@@ -156,6 +168,7 @@ def _run_trial(
         trial_index,
     )
     if _existing_is_complete(path, config.retry_errors):
+        _reprice_saved(path, config.agent)
         return {"status": "skipped", "path": str(path)}
     result = run_agent(
         case["question"], vendor_key=vendor_key, client=client, config=config.agent
