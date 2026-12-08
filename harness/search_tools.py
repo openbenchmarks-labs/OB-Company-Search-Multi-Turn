@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ipaddress
 import socket
-import time
 from importlib import import_module
 from typing import Any
 from urllib.parse import urlparse
@@ -151,11 +150,10 @@ def _assert_public_url(url: str) -> None:
 
 
 def _custom_fetch(url: str, max_chars: int) -> VendorCall:
-    started = time.perf_counter()
     try:
         page = fetch_page(url, max_chars=max_chars)
         return VendorCall(
-            status="ok", latency_ms=round((time.perf_counter() - started) * 1000),
+            status="ok", latency_ms=page["latency_ms"],
             raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
             raw_response=page, error=None,
             attempts=[{"attempt": 1, "provider": page["fetch_provider"]}],
@@ -163,7 +161,7 @@ def _custom_fetch(url: str, max_chars: int) -> VendorCall:
         )
     except Exception as exc:  # noqa: BLE001
         return VendorCall(
-            status="error", latency_ms=round((time.perf_counter() - started) * 1000),
+            status="error", latency_ms=0,
             raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
             raw_response=None, error=f"{type(exc).__name__}: {exc}",
             attempts=[], cost_usd=0.0,

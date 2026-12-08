@@ -13,6 +13,7 @@ import socket
 import threading
 import time
 from dataclasses import asdict, dataclass
+from http.cookiejar import DefaultCookiePolicy
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlsplit
@@ -78,6 +79,7 @@ def session_for(url: str) -> requests.Session:
         session = _SESSIONS.get(origin)
         if session is None:
             session = requests.Session()
+            session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
             adapter = _TimedAdapter()
             session.mount("http://", adapter)
             session.mount("https://", adapter)
