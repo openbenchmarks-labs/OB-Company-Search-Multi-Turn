@@ -13,7 +13,7 @@ import json
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from dotenv import load_dotenv
 
@@ -54,25 +54,54 @@ def check_source_age(setups: dict[str, list[dict[str, Any]]], allow_recent: bool
         )
 
 
+def _providers(vendors: Iterable[str]) -> dict[str, list[str]]:
+    """Group setups by provider: the key's part before the first underscore (parallel_fast, parallel_advanced)."""
+    by_provider: dict[str, list[str]] = defaultdict(list)
+    for vendor in vendors:
+        by_provider[vendor.split("_")[0]].append(vendor)
+    return by_provider
+
+
+def sibling_offsets(vendors: list[str], n: int) -> dict[str, int]:
+    """Query offset per setup: the k-th of a provider's S setups is shifted k*n/S queries, so siblings reach
+    the same query at least n/S rounds apart (n/2 for the usual pair)."""
+    return {v: k * n // len(modes) for modes in _providers(vendors).values() for k, v in enumerate(modes)}
+
+
+def query_indices(setups: dict[str, list[dict[str, Any]]]) -> dict[str, list[int]]:
+    """Per setup, the stored query it sends in each round. A provider's setups share n, its shortest stored list,
+    so every sibling sends n queries and starts n/S queries apart."""
+    indices: dict[str, list[int]] = {}
+    for members in _providers(setups).values():
+        n = min(len(setups[v]) for v in members)
+        offset = sibling_offsets(members, n)
+        for vendor in members:
+            indices[vendor] = [(r + offset[vendor]) % n for r in range(n)]
+    return indices
+
+
 def schedule(setups: dict[str, list[dict[str, Any]]]) -> list[tuple[str, int]]:
-    """Round-robin over setups, rotating who goes first each round."""
-    keys = sorted(setups)
+    """(setup, stored query index) per call: round-robin over setups, rotating who goes first each round."""
+    indices = query_indices(setups)
+    keys = sorted(indices)
     order: list[tuple[str, int]] = []
-    for round_index in range(max(len(rows) for rows in setups.values())):
+    for round_index in range(max(len(ix) for ix in indices.values())):
         shift = round_index % len(keys)
         for vendor in keys[shift:] + keys[:shift]:
-            if round_index < len(setups[vendor]):
-                order.append((vendor, round_index))
+            if round_index < len(indices[vendor]):
+                order.append((vendor, indices[vendor][round_index]))
     return order
 
 
 def plan(setups: dict[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    indices = query_indices(setups)
     return {
         "mode": "search-replay-plan",
-        "calls_per_setup": {vendor: len(rows) for vendor, rows in sorted(setups.items())},
-        "total_calls": sum(len(rows) for rows in setups.values()),
+        "sibling_offsets": {vendor: ix[0] for vendor, ix in sorted(indices.items())},
+        "calls_per_setup": {vendor: len(ix) for vendor, ix in sorted(indices.items())},
+        "total_calls": sum(len(ix) for ix in indices.values()),
         "list_price_estimate_usd": round(
-            sum(len(rows) * (VENDORS[vendor].search_unit_cost_usd or 0.0) for vendor, rows in setups.items()), 4
+            sum(len(ix) * (VENDORS[vendor].search_unit_cost_usd or 0.0) for vendor, ix in indices.items()), 4
         ),
         "warm_up_calls": len(setups),
         "writes": "calls.jsonl, summary.md, summary.json under --out",
