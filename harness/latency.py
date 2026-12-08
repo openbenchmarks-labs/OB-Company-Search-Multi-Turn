@@ -48,8 +48,9 @@ def unmarked_trials(out_dir: Path) -> list[Path]:
 
 def summarize(out_dir: Path) -> list[dict[str, Any]]:
     """A setup whose page fetch is our own reader (custom_fetch) has that time in `reader_ms`, never in the vendor
-    columns. A search query the setup already sent earlier in the folder is counted in `repeat_queries` and left out
-    of the search medians: a vendor can answer a repeat from its cache."""
+    columns. A search query the provider already got earlier in the folder, from this setup or a sibling, is counted in
+    `repeat_queries` and left out of the search medians: a vendor can answer a repeat from its cache. Run it over the
+    folder that holds every mode and setup of a pass, so every earlier send is seen."""
     groups: dict[tuple[str, str, str], dict[str, Any]] = defaultdict(_group)
     searches: dict[str, list[tuple[float, str, tuple[str, str, str], dict[str, Any]]]] = defaultdict(list)
     for path in sorted(out_dir.rglob("trial-*.json")):
@@ -65,7 +66,10 @@ def summarize(out_dir: Path) -> list[dict[str, Any]]:
             group["model_turn_ms"].extend(result.get("model_turn_ms", []))
         for trace in result["searches"]:
             sent = (trace["call"].get("attempts") or [{}])[0].get("sent_at") or 0.0
-            searches[artifact["vendor_key"]].append((sent, trace["query"], key, trace["call"]))
+            # one cache per vendor, named by its API key: a query sibling setups share (You.com highlights and highlights
+            # core) is a repeat
+            provider = (artifact.get("vendor", {}).get("env_keys") or [artifact["vendor_key"]])[0]
+            searches[provider].append((sent, trace["query"], key, trace["call"]))
         reader = bool(artifact.get("vendor", {}).get("custom_fetch"))
         for trace in result["fetches"]:
             call = trace["call"]
@@ -121,9 +125,11 @@ def write_report(out_dir: Path) -> None:
     lines = [
         "# Latency",
         "",
-        "Medians use successful calls only; connection setup is left out of vendor calls. A model turn is the attempt",
-        "that answered. Our own page reader is its own column, never vendor time. A query the setup already sent",
-        "earlier in this folder is counted as a repeat and left out of the search medians.",
+        "Medians use successful calls only; connection setup is left out of vendor calls. Item time leaves out retries",
+        "and their pauses, the model's and the vendors'. A model turn is the attempt",
+        "that answered. Our own page reader is its own column, never vendor time. A query the",
+        "provider already got earlier in this folder, from this setup or a sibling, is counted as a repeat and left out of",
+        "the search medians.",
         "",
         "| dataset | mode | setup | items | calls | errors | repeats | median item ms | median vendor call ms | p90 vendor call ms | median search ms | median fetch ms | median our reader ms | median model turn ms |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",

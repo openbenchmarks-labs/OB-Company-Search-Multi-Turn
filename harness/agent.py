@@ -557,10 +557,14 @@ def run_agent(
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
         result.stop_reason = exc.reason if isinstance(exc, StopTool) else None
-    # The SDK's failed model tries and its backoff are ours, not the tool's: they leave the item's time as they leave
-    # each turn's.
+    # Retries are ours, not the answer's: the model's failed tries and backoff, and a vendor call's failed attempts and
+    # the pauses between them, leave the item's time as they leave each turn's and each call's.
     model_retry_ms = sum(wall - ms for wall, ms in zip(result.model_turn_wall_ms, result.model_turn_ms, strict=True))
-    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before) - model_retry_ms)
+    vendor_retry_ms = sum(a["latency_ms"] for t in [*result.searches, *result.fetches] for a in t.call.attempts[:-1]
+                          if a.get("latency_ms") is not None)
+    vendor_retry_ms += sum(a.get("backoff_ms", 0) for t in [*result.searches, *result.fetches] for a in t.call.attempts)
+    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before) - model_retry_ms
+                              - vendor_retry_ms)
     try:
         result.model_cost_usd = _model_cost(config, result.model_usage)
     except ValueError as exc:

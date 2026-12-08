@@ -258,7 +258,9 @@ def request(
                 if _our_side_failure(exc):
                     raise OurSideError(f"{type(exc).__name__}: {exc}") from exc
                 break
-        sleep_fn(min(2 ** (attempt - 1), 8))
+        backoff_s = min(2 ** (attempt - 1), 8)
+        attempts[-1]["backoff_ms"] = backoff_s * 1000
+        sleep_fn(backoff_s)
     return VendorCall(
         status="ok" if error is None else "error",
         latency_ms=attempts[-1]["latency_ms"],
