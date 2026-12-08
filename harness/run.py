@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 
 from .agent import MODEL_LIST_PRICES, AgentConfig
 from .custom_fetch import validate_playwright_installation
-from .latency import write_report
+from .latency import unmarked_trials, write_report
 from .model_client import build_openai_client
 from .runner import RESEARCH_MODES, RunnerConfig, execute, runner_plan
 from .search_tools import DEFAULT_VENDOR_KEYS, VENDORS, validate_vendor_keys
@@ -29,7 +29,7 @@ def _csv(raw: str) -> tuple[str, ...]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path)
-    parser.add_argument("--out-dir", type=Path, default=Path("runs"))
+    parser.add_argument("--out-dir", type=Path, help="output folder (default runs); required with --latency and --summary-only")
     parser.add_argument("--vendors", default=",".join(DEFAULT_VENDOR_KEYS))
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--vendor-concurrency", type=int, default=11)
@@ -67,11 +67,17 @@ def main() -> int:
     parser.add_argument("--confirm-paid", action="store_true")
     args = parser.parse_args()
     if args.summary_only:
+        if args.out_dir is None:
+            parser.error("--summary-only needs an explicit --out-dir")
         write_report(args.out_dir.resolve())
         return 0
     if args.dataset is None:
         parser.error("--dataset is required")
     if args.latency:
+        if args.out_dir is None:
+            parser.error("--latency needs its own --out-dir; latency artifacts must not share a folder with accuracy trials")
+        if unmarked_trials(args.out_dir.resolve()):
+            parser.error(f"--out-dir {args.out_dir} holds accuracy trials without the latency marker; use a new folder")
         args.trials = 1
         args.vendor_concurrency = 1
         args.trial_concurrency = 1
@@ -117,7 +123,7 @@ def main() -> int:
     )
     config = RunnerConfig(
         dataset_path=args.dataset.resolve(),
-        output_dir=args.out_dir.resolve(),
+        output_dir=(args.out_dir or Path("runs")).resolve(),
         vendor_keys=vendors,
         trial_count=args.trials,
         vendor_concurrency=args.vendor_concurrency,

@@ -35,17 +35,28 @@ def _group() -> dict[str, Any]:
     }
 
 
+def unmarked_trials(out_dir: Path) -> list[Path]:
+    """Trial artifacts written by an accuracy run: they lack the latency marker and must not share the folder."""
+    return [
+        path
+        for path in sorted(out_dir.rglob("trial-*.json"))
+        if not json.loads(path.read_text()).get("latency")
+    ]
+
+
 def summarize(out_dir: Path) -> list[dict[str, Any]]:
     groups: dict[tuple[str, str, str], dict[str, Any]] = defaultdict(_group)
     for path in sorted(out_dir.rglob("trial-*.json")):
         artifact = json.loads(path.read_text())
+        if not artifact.get("latency"):
+            continue
         key = (artifact["dataset"]["slug"], artifact["research_mode"], artifact["vendor_key"])
         group = groups[key]
         result = artifact["result"]
         if result["status"] == "ok":
             group["items"] += 1
             group["item_ms"].append(result["latency_ms"])
-            group["model_turn_ms"].extend(result["model_turn_ms"])
+            group["model_turn_ms"].extend(result.get("model_turn_ms", []))
         for kind, traces in (("search", result["searches"]), ("fetch", result["fetches"])):
             for trace in traces:
                 call = trace["call"]

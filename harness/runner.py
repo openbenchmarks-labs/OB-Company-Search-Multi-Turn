@@ -136,13 +136,16 @@ def _artifact_path(
     )
 
 
-def _existing_is_complete(path: Path, retry_errors: bool) -> bool:
+def _existing_is_complete(path: Path, retry_errors: bool, latency: bool) -> bool:
     if not path.is_file():
         return False
     try:
-        result = json.loads(path.read_text())["result"]
+        artifact = json.loads(path.read_text())
+        result = artifact["result"]
         status = result["status"]
     except (OSError, KeyError, TypeError, json.JSONDecodeError):
+        return False
+    if bool(artifact.get("latency")) != latency:
         return False
     if result.get("stop_reason"):
         return False
@@ -177,7 +180,7 @@ def _run_trial(
         case["case_key"],
         trial_index,
     )
-    if _existing_is_complete(path, config.retry_errors):
+    if _existing_is_complete(path, config.retry_errors, config.latency):
         _reprice_saved(path, config.agent)
         return {"status": "skipped", "path": str(path)}
     result = run_agent(
@@ -206,6 +209,7 @@ def _run_trial(
         },
         "trial_index": trial_index,
         "agent_config": asdict(config.agent),
+        "latency": config.latency,
         "completed_at": datetime.now(timezone.utc).isoformat(),
         "result": result_manifest(result),
         "parsed_companies": parsed,
@@ -234,6 +238,7 @@ def execute(config: RunnerConfig, client: Any) -> dict[str, Any]:
             not _existing_is_complete(
                 _artifact_path(config, dataset["dataset"]["slug"], vendor_key, case["case_key"], 1),
                 config.retry_errors,
+                config.latency,
             )
             for case in cases
         ):

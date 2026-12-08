@@ -2,7 +2,7 @@
 
 Usage:
   python -m harness.search_replay --source runs --out replays/<name> [--setups a,b] [--calls-per-setup 20]
-  add --yes to execute; without it only the plan and a list-price estimate are printed.
+  add --execute --confirm-paid to execute; without them only the plan and a list-price estimate are printed.
   python -m harness.search_replay --out replays/<name> --summary-only
 """
 
@@ -38,7 +38,7 @@ def stored_searches(source: Path, vendor_keys: tuple[str, ...] | None) -> dict[s
                 "source": str(path),
                 "completed_at": artifact["completed_at"],
                 "query": trace["query"],
-                "objective": artifact["case"]["question"],
+                "objective": (trace["call"]["raw_request"].get("body") or {}).get("objective"),
                 "max_results": artifact["agent_config"]["max_results"],
                 "stored_request": trace["call"]["raw_request"],
             })
@@ -202,7 +202,8 @@ def main() -> int:
     parser.add_argument("--setups", help="comma-separated setup keys; default: every setup in --source")
     parser.add_argument("--calls-per-setup", type=int, default=20)
     parser.add_argument("--allow-recent-source", action="store_true")
-    parser.add_argument("--yes", action="store_true", help="execute the replay (paid vendor calls)")
+    parser.add_argument("--execute", action="store_true", help="execute the replay (paid vendor calls)")
+    parser.add_argument("--confirm-paid", action="store_true")
     parser.add_argument("--summary-only", action="store_true")
     args = parser.parse_args()
 
@@ -226,8 +227,10 @@ def main() -> int:
     check_source_age(found, args.allow_recent_source)
     setups = {vendor: rows[: args.calls_per_setup] for vendor, rows in found.items()}
     print(json.dumps(plan(setups), indent=2))
-    if not args.yes:
+    if not args.execute:
         return 0
+    if not args.confirm_paid:
+        parser.error("paid execution requires both --execute and --confirm-paid")
     replay(setups, args.out)
     write_summary(args.out)
     print((args.out / "summary.md").read_text())
