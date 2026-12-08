@@ -224,17 +224,20 @@ def request(
     payload: Any = None
     error: str | None = None
     for attempt in range(1, retries + 2):
+        sent_at = time.time()
         connect_before = connect_ms()
         attempt_started = time.perf_counter()
         try:
             response = request_fn(
                 method=method, url=url, headers=headers, json=body, params=params, timeout=timeout
             )
+            latency_ms = round((time.perf_counter() - attempt_started) * 1000 - (connect_ms() - connect_before))
             payload = json_or_text(response)
             attempts.append({
                 "attempt": attempt,
                 "status_code": response.status_code,
-                "latency_ms": round((time.perf_counter() - attempt_started) * 1000 - (connect_ms() - connect_before)),
+                "latency_ms": latency_ms,
+                "sent_at": sent_at,
             })
             if response.ok:
                 error = None
@@ -248,6 +251,7 @@ def request(
                 "attempt": attempt,
                 "status_code": None,
                 "latency_ms": round((time.perf_counter() - attempt_started) * 1000 - (connect_ms() - connect_before)),
+                "sent_at": sent_at,
                 "error": error,
             })
             if attempt > retries:

@@ -31,23 +31,31 @@ def build_openai_client(
     timeout: int = 240,
     max_retries: int = 1,
 ) -> Any:
-    """Build the OpenAI SDK client the research agent calls, pointed at Azure or OpenAI."""
+    """Build the OpenAI SDK client the research agent calls, pointed at Azure or OpenAI. The SDK's own client keeps
+    connections open for 600 s: httpx's default drops an idle one after 5 s, so a model turn after a slow tool call
+    would pay a new TLS handshake inside its time."""
     missing = [name for name in required_model_env() if not os.environ.get(name, "").strip()]
     if missing:
         raise RuntimeError(f"missing model credentials: {', '.join(missing)}")
+    extra: dict[str, Any] = {}
     if client_class is None:
-        from openai import OpenAI
+        import httpx
+        from openai import DefaultHttpxClient, OpenAI
 
         client_class = OpenAI
+        limits = httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=600)
+        extra["http_client"] = DefaultHttpxClient(limits=limits)
     if provider() == "azure":
         return client_class(
             base_url=os.environ[AZURE_URL_ENV].strip().rstrip("/"),
             api_key=os.environ[AZURE_KEY_ENV].strip(),
             timeout=timeout,
             max_retries=max_retries,
+            **extra,
         )
     return client_class(
         api_key=os.environ[OPENAI_KEY_ENV].strip(),
         timeout=timeout,
         max_retries=max_retries,
+        **extra,
     )
