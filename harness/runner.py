@@ -17,6 +17,7 @@ from .search_tools import (
     VENDORS,
     capability_inventory,
     required_env,
+    search,
     validate_vendor_keys,
 )
 
@@ -36,6 +37,8 @@ class RunnerConfig:
     research_mode: str = "search_and_fetch"
     retry_errors: bool = False
     agent: AgentConfig = AgentConfig()
+    case_keys: tuple[str, ...] | None = None
+    latency: bool = False
 
     def validate(self) -> None:
         if not self.dataset_path.exists():
@@ -60,6 +63,8 @@ class RunnerConfig:
         if self.research_mode == "search_and_fetch" and self.agent.max_fetches <= 0:
             raise ValueError("search_and_fetch mode requires max_fetches > 0")
         self.agent.validate()
+        if self.latency and (self.trial_count != 1 or self.vendor_concurrency != 1 or self.trial_concurrency != 1):
+            raise ValueError("latency pass runs one trial, one setup and one item at a time")
 
 
 def _selected_cases(config: RunnerConfig) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -69,6 +74,11 @@ def _selected_cases(config: RunnerConfig) -> tuple[dict[str, Any], list[dict[str
         raise ValueError("query_offset must be smaller than the dataset")
     end = None if config.query_limit is None else config.query_offset + config.query_limit
     selected = cases[config.query_offset:end]
+    if config.case_keys is not None:
+        missing = set(config.case_keys) - {case["case_key"] for case in selected}
+        if missing:
+            raise ValueError(f"case keys not in the selection: {sorted(missing)}")
+        selected = [case for case in selected if case["case_key"] in config.case_keys]
     if not selected:
         raise ValueError("query selection is empty")
     return payload, selected
@@ -220,6 +230,15 @@ def execute(config: RunnerConfig, client: Any) -> dict[str, Any]:
 
     def run_vendor(vendor_key: str) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
+        if config.latency and any(
+            not _existing_is_complete(
+                _artifact_path(config, dataset["dataset"]["slug"], vendor_key, case["case_key"], 1),
+                config.retry_errors,
+            )
+            for case in cases
+        ):
+            search(vendor_key, "company search warm-up", max_results=config.agent.max_results,
+                   objective=cases[0]["question"])
         stopped: str | None = None
         for case in cases:
             with ThreadPoolExecutor(

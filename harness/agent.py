@@ -219,6 +219,7 @@ class AgentResult:
     searches: list[SearchTrace] = field(default_factory=list)
     fetches: list[FetchTrace] = field(default_factory=list)
     model_responses: list[dict[str, Any]] = field(default_factory=list)
+    model_turn_ms: list[int] = field(default_factory=list)
     input_tokens: int = 0
     cached_input_tokens: int = 0
     cache_write_input_tokens: int = 0
@@ -438,10 +439,13 @@ def run_agent(
             }
             if tools and not final_turn:
                 request["tools"] = tools
+            turn_connect_before = connect_ms()
+            turn_started = time.perf_counter()
             try:
                 response = client.responses.create(**request)
             except Exception as exc:  # noqa: BLE001 - our side, never the tool's miss
                 raise ModelCallError(f"{type(exc).__name__}: {exc}") from exc
+            result.model_turn_ms.append(round((time.perf_counter() - turn_started) * 1000 - (connect_ms() - turn_connect_before)))
             result.model_responses.append(_response_dict(response))
             served_model = result.model_responses[-1].get("model")
             usage = _usage(response)
@@ -563,6 +567,7 @@ def result_manifest(result: AgentResult) -> dict[str, Any]:
         "status": result.status,
         "error": result.error,
         "latency_ms": result.latency_ms,
+        "model_turn_ms": result.model_turn_ms,
         "model_input_tokens": result.input_tokens,
         "model_cached_input_tokens": result.cached_input_tokens,
         "model_cache_write_input_tokens": result.cache_write_input_tokens,

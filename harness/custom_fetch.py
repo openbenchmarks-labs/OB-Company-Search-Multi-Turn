@@ -17,7 +17,7 @@ from html.parser import HTMLParser
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
-import requests
+from .tool_api import connect_ms, session_for
 
 
 DEFAULT_MAX_CHARS = 12_000
@@ -150,7 +150,7 @@ def _page_result(
     bytes_read: int,
     max_chars: int,
     max_bytes: int,
-    started: float,
+    latency_ms: int,
     provider: str,
 ) -> dict[str, Any]:
     clean = re.sub(r"\s+", " ", text).strip()
@@ -163,7 +163,7 @@ def _page_result(
         "content_type": content_type,
         "bytes_read": bytes_read,
         "truncated": len(clean) > max_chars or bytes_read >= max_bytes,
-        "latency_ms": round((time.perf_counter() - started) * 1000),
+        "latency_ms": latency_ms,
         "fetch_provider": provider,
     }
 
@@ -174,12 +174,12 @@ def fetch_http(
     max_chars: int = DEFAULT_MAX_CHARS,
     max_bytes: int = DEFAULT_MAX_BYTES,
     timeout: tuple[int, int] = (10, 25),
-    session_factory: Callable[[], Any] = requests.Session,
 ) -> dict[str, Any]:
-    """Stream a page with bounded bytes and validate each redirect target."""
-    started = time.perf_counter()
+    """Stream a page with bounded bytes and validate each redirect target.
+
+    Latency is the request that returned: send to last byte, without the URL check or connection setup.
+    """
     current_url = url
-    session = session_factory()
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
@@ -189,57 +189,56 @@ def fetch_http(
         "Accept-Language": "en-US,en;q=0.9",
         "Accept-Encoding": "gzip, deflate",
     }
-    try:
-        for redirect_count in range(DEFAULT_MAX_REDIRECTS + 1):
-            assert_public_http_url(current_url)
-            response = session.get(
-                current_url, headers=headers, timeout=timeout, allow_redirects=False, stream=True
-            )
-            if response.status_code in REDIRECT_STATUS:
-                location = response.headers.get("Location")
-                response.close()
-                if not location:
-                    raise RuntimeError(f"redirect without Location from {current_url}")
-                if redirect_count >= DEFAULT_MAX_REDIRECTS:
-                    raise RuntimeError("web_fetch redirect limit exceeded")
-                current_url = urljoin(current_url, location)
-                continue
-            response.raise_for_status()
-            content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-            if content_type and not any(content_type.startswith(kind) for kind in ALLOWED_CONTENT_TYPES):
-                response.close()
-                raise RuntimeError(f"unsupported web_fetch content type: {content_type}")
-            chunks: list[bytes] = []
-            bytes_read = 0
-            for chunk in response.iter_content(chunk_size=16_384):
-                if not chunk:
-                    continue
-                remaining = max_bytes - bytes_read
-                if remaining <= 0:
-                    break
-                chunks.append(chunk[:remaining])
-                bytes_read += min(len(chunk), remaining)
-                if bytes_read >= max_bytes:
-                    break
-            declared = "charset=" in response.headers.get("Content-Type", "").lower()
-            encoding = (response.encoding if declared else None) or "utf-8"
-            raw = b"".join(chunks).decode(encoding, errors="replace")
-            status_code = response.status_code
+    for redirect_count in range(DEFAULT_MAX_REDIRECTS + 1):
+        assert_public_http_url(current_url)
+        session = session_for(current_url)
+        started = time.perf_counter()
+        connect_before = connect_ms()
+        response = session.get(
+            current_url, headers=headers, timeout=timeout, allow_redirects=False, stream=True
+        )
+        if response.status_code in REDIRECT_STATUS:
+            location = response.headers.get("Location")
             response.close()
-            if content_type == "text/plain":
-                title, text = "", raw
-            else:
-                title, text = html_to_text(raw)
-            return _page_result(
-                requested_url=url, final_url=current_url, title=title, text=text,
-                status_code=status_code, content_type=content_type, bytes_read=bytes_read,
-                max_chars=max_chars, max_bytes=max_bytes, started=started, provider="custom_http",
-            )
-        raise RuntimeError("web_fetch redirect limit exceeded")  # pragma: no cover
-    finally:
-        close = getattr(session, "close", None)
-        if callable(close):
-            close()
+            if not location:
+                raise RuntimeError(f"redirect without Location from {current_url}")
+            if redirect_count >= DEFAULT_MAX_REDIRECTS:
+                raise RuntimeError("web_fetch redirect limit exceeded")
+            current_url = urljoin(current_url, location)
+            continue
+        response.raise_for_status()
+        content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type and not any(content_type.startswith(kind) for kind in ALLOWED_CONTENT_TYPES):
+            response.close()
+            raise RuntimeError(f"unsupported web_fetch content type: {content_type}")
+        chunks: list[bytes] = []
+        bytes_read = 0
+        for chunk in response.iter_content(chunk_size=16_384):
+            if not chunk:
+                continue
+            remaining = max_bytes - bytes_read
+            if remaining <= 0:
+                break
+            chunks.append(chunk[:remaining])
+            bytes_read += min(len(chunk), remaining)
+            if bytes_read >= max_bytes:
+                break
+        declared = "charset=" in response.headers.get("Content-Type", "").lower()
+        encoding = (response.encoding if declared else None) or "utf-8"
+        raw = b"".join(chunks).decode(encoding, errors="replace")
+        status_code = response.status_code
+        response.close()
+        latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before))
+        if content_type == "text/plain":
+            title, text = "", raw
+        else:
+            title, text = html_to_text(raw)
+        return _page_result(
+            requested_url=url, final_url=current_url, title=title, text=text,
+            status_code=status_code, content_type=content_type, bytes_read=bytes_read,
+            max_chars=max_chars, max_bytes=max_bytes, latency_ms=latency_ms, provider="custom_http",
+        )
+    raise RuntimeError("web_fetch redirect limit exceeded")  # pragma: no cover
 
 
 def _browser_route(route: Any) -> None:
@@ -269,9 +268,9 @@ def fetch_playwright(
         raise RuntimeError(
             "Playwright fallback requires the playwright package and `playwright install chromium`"
         ) from exc
-    started = time.perf_counter()
     with _browser_semaphore, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
+        started = time.perf_counter()
         try:
             context = browser.new_context(
                 accept_downloads=False,
@@ -306,7 +305,9 @@ def fetch_playwright(
                     requested_url=url, final_url=final_url, title=title, text=text,
                     status_code=status_code, content_type=content_type or "text/html",
                     bytes_read=min(len(encoded), max_bytes), max_chars=max_chars,
-                    max_bytes=max_bytes, started=started, provider="custom_playwright",
+                    max_bytes=max_bytes,
+                    latency_ms=round((time.perf_counter() - started) * 1000),
+                    provider="custom_playwright",
                 )
             finally:
                 context.close()

@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from .agent import MODEL_LIST_PRICES, AgentConfig
 from .custom_fetch import validate_playwright_installation
+from .latency import write_report
 from .model_client import build_openai_client
 from .runner import RESEARCH_MODES, RunnerConfig, execute, runner_plan
 from .search_tools import DEFAULT_VENDOR_KEYS, VENDORS, validate_vendor_keys
@@ -27,7 +28,7 @@ def _csv(raw: str) -> tuple[str, ...]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", required=True, type=Path)
+    parser.add_argument("--dataset", type=Path)
     parser.add_argument("--out-dir", type=Path, default=Path("runs"))
     parser.add_argument("--vendors", default=",".join(DEFAULT_VENDOR_KEYS))
     parser.add_argument("--trials", type=int, default=3)
@@ -50,10 +51,30 @@ def main() -> int:
     parser.add_argument("--model-cache-write-usd-per-million", type=float)
     parser.add_argument("--model-output-usd-per-million", type=float)
     parser.add_argument("--retry-errors", action="store_true")
+    parser.add_argument("--case-keys", help="comma-separated case keys (item ids) to run")
+    parser.add_argument(
+        "--latency",
+        action="store_true",
+        help="latency pass: forces --trials 1 --vendor-concurrency 1 --trial-concurrency 1, warm-up per setup, writes latency.md/json",
+    )
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="rebuild latency.md/json from an existing --out-dir and exit",
+    )
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--confirm-paid", action="store_true")
     args = parser.parse_args()
+    if args.summary_only:
+        write_report(args.out_dir.resolve())
+        return 0
+    if args.dataset is None:
+        parser.error("--dataset is required")
+    if args.latency:
+        args.trials = 1
+        args.vendor_concurrency = 1
+        args.trial_concurrency = 1
     given = (
         args.model_input_usd_per_million,
         args.model_cached_input_usd_per_million,
@@ -106,6 +127,8 @@ def main() -> int:
         research_mode=args.research_mode,
         retry_errors=args.retry_errors,
         agent=agent,
+        case_keys=tuple(args.case_keys.split(",")) if args.case_keys else None,
+        latency=args.latency,
     )
     plan = runner_plan(config)
     print(json.dumps(plan, indent=2))
@@ -122,6 +145,8 @@ def main() -> int:
 
     client = build_openai_client()
     result = execute(config, client)
+    if args.latency:
+        write_report(config.output_dir)
     print(json.dumps(result, indent=2))
     return 0 if all(row["complete"] for row in result["vendors"]) else 3
 

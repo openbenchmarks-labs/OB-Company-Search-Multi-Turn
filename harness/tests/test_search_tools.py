@@ -314,7 +314,7 @@ class SearchToolsTest(unittest.TestCase):
 
         with patch("harness.search_tools.fetch_page", return_value={
             "requested_url": "https://a.test", "final_url": "https://a.test",
-            "title": "A", "text": "one", "truncated": False,
+            "title": "A", "text": "one", "truncated": False, "latency_ms": 1,
             "fetch_provider": "http",
         }) as custom_fetch:
             result = fetch("brave", "https://a.test", objective="Find evidence")
