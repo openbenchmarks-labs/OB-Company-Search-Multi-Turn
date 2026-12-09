@@ -22,6 +22,7 @@ TOOLS = (
     "parallel",
     "seltz",
     "serp",
+    "tako",
     "tavily",
     "tinyfish",
     "perplexity",

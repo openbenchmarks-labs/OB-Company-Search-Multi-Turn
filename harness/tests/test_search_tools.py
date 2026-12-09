@@ -104,7 +104,7 @@ class SearchToolsTest(unittest.TestCase):
             {
                 "no_search", "context", "nimble_lite", "nimble_standard", "brave", "exa_deep", "exa_instant", "firecrawl", "linkup_fast",
                 "linkup_standard", "parallel_advanced", "parallel_basic",
-                "parallel_fast", "parallel_turbo", "seltz_companies", "serp",
+                "parallel_fast", "parallel_turbo", "seltz_companies", "serp", "tako",
                 "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish", "perplexity",
                 "keenable_pro", "keenable_realtime",
             },
@@ -113,7 +113,7 @@ class SearchToolsTest(unittest.TestCase):
         for key in (
             "context", "exa_deep", "exa_instant", "firecrawl", "linkup_fast",
             "linkup_standard", "parallel_advanced", "parallel_basic",
-            "parallel_fast", "parallel_turbo", "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish",
+            "parallel_fast", "parallel_turbo", "tako", "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish",
             "perplexity",
         ):
             self.assertTrue(capabilities[key]["native_fetch"])
@@ -139,6 +139,7 @@ class SearchToolsTest(unittest.TestCase):
             "parallel_turbo": {"results": [{"url": "https://a.test", "title": "A", "excerpts": ["one"]}]},
             "seltz_companies": {"documents": [{"url": "https://a.test", "title": "A", "content": "one"}]},
             "serp": {"results": [{"url": "https://a.test", "title": "A", "description": "one"}]},
+            "tako": {"web_results": [{"url": "https://a.test", "title": "A", "snippet": "one"}]},
             "tavily_advanced": {"results": [{"url": "https://a.test", "title": "A", "content": "one"}]},
             "tavily_basic": {"results": [{"url": "https://a.test", "title": "A", "content": "one"}]},
             "you_highlights": {"results": {"web": [{"url": "https://a.test", "title": "A", "snippets": ["one"]}]}},
