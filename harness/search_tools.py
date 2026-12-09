@@ -156,7 +156,8 @@ def _custom_fetch(url: str, max_chars: int) -> VendorCall:
             status="ok", latency_ms=page["latency_ms"],
             raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
             raw_response=page, error=None,
-            attempts=[{"attempt": 1, "provider": page["fetch_provider"]}],
+            attempts=[*page.get("rate_limit_waits", []),
+                      {"attempt": len(page.get("rate_limit_waits", [])) + 1, "provider": page["fetch_provider"]}],
             cost_usd=0.0, page=page,
         )
     except Exception as exc:  # noqa: BLE001

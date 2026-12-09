@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import io
 import os
 import socket
 import unittest
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import requests
+
+from harness.custom_fetch import fetch_page
 from harness.search_tools import (
     VENDORS,
     capability_inventory,
@@ -320,6 +325,31 @@ class SearchToolsTest(unittest.TestCase):
             result = fetch("brave", "https://a.test", objective="Find evidence")
         self.assertEqual(result.status, "ok")
         custom_fetch.assert_called_once_with("https://a.test", max_chars=12_000)
+
+
+class PageReaderTest(unittest.TestCase):
+    def test_a_site_rate_limit_is_waited_out_and_left_out_of_latency(self) -> None:
+        page_text = b"<html><title>Fund</title><body>" + b"Portfolio company Acme raised a round. " * 10 + b"</body></html>"
+
+        def reply(status: int, body: bytes) -> requests.Response:
+            response = requests.Response()
+            response.status_code, response.url, response.raw = status, "https://a.test/fund", io.BytesIO(body)
+            response.headers["Content-Type"] = "text/html"
+            return response
+
+        replies = [reply(429, b""), reply(429, b""), reply(200, page_text)]
+        session = SimpleNamespace(get=lambda *args, **kwargs: replies.pop(0))
+        waits: list[float] = []
+        with (
+            patch("harness.custom_fetch.assert_public_http_url"),
+            patch("harness.custom_fetch.session_for", return_value=session),
+            patch("harness.search_tools.fetch_page", partial(fetch_page, sleep_fn=waits.append)),
+        ):
+            call = fetch("brave", "https://a.test/fund", objective="Find evidence")
+        self.assertEqual(call.status, "ok", call.error)
+        self.assertIn("Portfolio company Acme", call.page["text"])
+        self.assertEqual(waits, [1, 2])
+        self.assertEqual([a.get("backoff_ms") for a in call.attempts], [1000, 2000, None])
 
 
 if __name__ == "__main__":
