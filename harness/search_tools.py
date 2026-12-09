@@ -28,6 +28,7 @@ TOOLS = (
     "nimble",
     "you",
     "keenable",
+    "string",
 )
 ADAPTERS = {tool: import_module(f"{__package__}.adapters.{tool}") for tool in TOOLS}
 
