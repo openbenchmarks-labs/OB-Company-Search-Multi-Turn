@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from harness import search_tools, tool_api
 from harness.agent import AgentConfig, run_agent
+from harness.tests.test_runner import RawResponses
 
 
 class YouContracts(unittest.TestCase):
@@ -65,7 +66,7 @@ class _Response:
         return {"model": "gpt-5.6-sol", "output_text": self.output_text}
 
 
-class _SearchOnceClient:
+class _SearchOnceClient(RawResponses):
     """Asks for one search, then answers; keeps a copy of each request's input."""
 
     def __init__(self) -> None:

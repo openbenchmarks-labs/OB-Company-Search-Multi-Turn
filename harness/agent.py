@@ -219,7 +219,10 @@ class AgentResult:
     searches: list[SearchTrace] = field(default_factory=list)
     fetches: list[FetchTrace] = field(default_factory=list)
     model_responses: list[dict[str, Any]] = field(default_factory=list)
+    # The attempt that answered (httpx `elapsed`): an earlier failed try and the SDK's backoff are not in it.
     model_turn_ms: list[int] = field(default_factory=list)
+    model_turn_wall_ms: list[int] = field(default_factory=list)  # the whole call, retries included
+    model_turn_at: list[float] = field(default_factory=list)  # epoch seconds each turn's request went out
     input_tokens: int = 0
     cached_input_tokens: int = 0
     cache_write_input_tokens: int = 0
@@ -439,13 +442,18 @@ def run_agent(
             }
             if tools and not final_turn:
                 request["tools"] = tools
+            turn_sent_at = time.time()
             turn_connect_before = connect_ms()
             turn_started = time.perf_counter()
             try:
-                response = client.responses.create(**request)
+                raw = client.responses.with_raw_response.create(**request)
+                response = raw.parse()
             except Exception as exc:  # noqa: BLE001 - our side, never the tool's miss
                 raise ModelCallError(f"{type(exc).__name__}: {exc}") from exc
-            result.model_turn_ms.append(round((time.perf_counter() - turn_started) * 1000 - (connect_ms() - turn_connect_before)))
+            result.model_turn_wall_ms.append(
+                round((time.perf_counter() - turn_started) * 1000 - (connect_ms() - turn_connect_before)))
+            result.model_turn_ms.append(round(raw.elapsed.total_seconds() * 1000))
+            result.model_turn_at.append(turn_sent_at)
             result.model_responses.append(_response_dict(response))
             served_model = result.model_responses[-1].get("model")
             usage = _usage(response)
@@ -549,7 +557,14 @@ def run_agent(
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
         result.stop_reason = exc.reason if isinstance(exc, StopTool) else None
-    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before))
+    # Retries are ours, not the answer's: the model's failed tries and backoff, and a vendor call's failed attempts and
+    # the pauses between them, leave the item's time as they leave each turn's and each call's.
+    model_retry_ms = sum(wall - ms for wall, ms in zip(result.model_turn_wall_ms, result.model_turn_ms, strict=True))
+    vendor_retry_ms = sum(a["latency_ms"] for t in [*result.searches, *result.fetches] for a in t.call.attempts[:-1]
+                          if a.get("latency_ms") is not None)
+    vendor_retry_ms += sum(a.get("backoff_ms", 0) for t in [*result.searches, *result.fetches] for a in t.call.attempts)
+    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before) - model_retry_ms
+                              - vendor_retry_ms)
     try:
         result.model_cost_usd = _model_cost(config, result.model_usage)
     except ValueError as exc:
@@ -568,6 +583,8 @@ def result_manifest(result: AgentResult) -> dict[str, Any]:
         "error": result.error,
         "latency_ms": result.latency_ms,
         "model_turn_ms": result.model_turn_ms,
+        "model_turn_wall_ms": result.model_turn_wall_ms,
+        "model_turn_at": result.model_turn_at,
         "model_input_tokens": result.input_tokens,
         "model_cached_input_tokens": result.cached_input_tokens,
         "model_cache_write_input_tokens": result.cache_write_input_tokens,

@@ -234,7 +234,7 @@ def execute(config: RunnerConfig, client: Any) -> dict[str, Any]:
 
     def run_vendor(vendor_key: str) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
-        if config.latency and any(
+        if config.latency and VENDORS[vendor_key].web_search and any(
             not _existing_is_complete(
                 _artifact_path(config, dataset["dataset"]["slug"], vendor_key, case["case_key"], 1),
                 config.retry_errors,

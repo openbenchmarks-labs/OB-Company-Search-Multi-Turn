@@ -3,13 +3,26 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness.agent import AgentConfig, AgentResult, model_cost_from_responses, run_agent
 from harness.dataset import SCHEMA_VERSION, content_sha256, entity_key
 from harness.runner import RunnerConfig, execute, runner_plan
 from harness.tool_api import VendorCall
+
+
+class RawResponses:
+    """The SDK's `responses.with_raw_response` view of a fake: the reply and the time its attempt took."""
+
+    @property
+    def with_raw_response(self) -> SimpleNamespace:
+        def create(**request: object) -> SimpleNamespace:
+            parsed = self.create(**request)
+            return SimpleNamespace(parse=lambda: parsed, elapsed=timedelta(0))
+        return SimpleNamespace(create=create)
 
 
 def _dataset(path: Path, case_count: int = 1) -> dict:
@@ -141,7 +154,7 @@ class RunnerTest(unittest.TestCase):
         self.assertIn("q-1", by_vendor["brave"]["stopped"])
 
     def test_a_model_failure_stops_the_tool_and_the_resumed_run_retries_it(self) -> None:
-        class DeadModel:
+        class DeadModel(RawResponses):
             def __init__(self) -> None:
                 self.responses = self
 
@@ -239,7 +252,7 @@ class ObjectiveSearchTest(unittest.TestCase):
                     self.assertNotIn("objective_fallbacks", result.raw_model_payload())
 
 
-class SearchThenAnswerClient:
+class SearchThenAnswerClient(RawResponses):
     """Searches once, then answers after it sees the search result; safe to share across threads."""
 
     def __init__(self) -> None:
@@ -271,7 +284,7 @@ class FakeResponse:
         return {"model": "gpt-5.6-sol", "output": [], "output_text": self.output_text}
 
 
-class FakeResponses:
+class FakeResponses(RawResponses):
     def __init__(self, responses: list[FakeResponse] | None = None) -> None:
         self.requests: list[dict] = []
         self.responses = list(responses or [])
