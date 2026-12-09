@@ -297,24 +297,45 @@ class TurnLimitTest(unittest.TestCase):
         refused = next(item for item in sent if item.get("type") == "function_call_output" and item["call_id"] == "call-3")
         self.assertEqual(json.loads(refused["output"]), {
             "error": "not run: at most 2 searches run in one turn; make this call again in a later turn",
-            "searches_left": 12, "turns_left": 7,
+            "searches_left": 12, "turns_left_for_tools": 6,
+        })
+
+    def test_on_the_last_turn_that_can_search_a_refused_call_is_told_to_answer_next(self) -> None:
+        searches = [{"type": "function_call", "name": "web_search", "call_id": f"call-{n}",
+                     "arguments": json.dumps({"query": f"q{n}"})} for n in (1, 2, 3)]
+        client = FakeClient([FakeResponse({}, searches), FakeResponse({"companies": []})])
+        vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
+        with patch("harness.agent.search", return_value=vendor_call):
+            run_agent("Find companies", vendor_key="brave", client=client, config=AgentConfig(max_turns=2, max_fetches=0))
+        sent = client.responses.requests[1]["input"]
+        refused = next(item for item in sent if item.get("type") == "function_call_output" and item["call_id"] == "call-3")
+        self.assertEqual(json.loads(refused["output"]), {
+            "error": "not run: at most 2 searches run in one turn; no later turn can call tools; answer next turn",
+            "searches_left": 12, "turns_left_for_tools": 0,
         })
 
 
 class FinalAnswerTest(unittest.TestCase):
-    def test_a_commentary_message_beside_the_answer_is_not_part_of_it(self) -> None:
-        answer = {"companies": [{"name": "Acme", "domain": "acme.example", "cited_urls": [], "evidence": []}]}
-        client = FakeClient([
-            FakeResponse({}, [{"type": "function_call", "name": "web_search", "call_id": "call-1",
-                               "arguments": json.dumps({"query": "acme"})}]),
-            FakeResponse({}, [final_answer("Checking the funding evidence.", "commentary"),
-                              final_answer(json.dumps(answer))]),
-        ])
+    def test_the_answer_is_every_message_not_labelled_commentary(self) -> None:
+        answer = json.dumps({"companies": [{"name": "Acme", "domain": "acme.example", "cited_urls": [], "evidence": []}]})
+        cases = {
+            "commentary before the answer": [final_answer("Checking the funding evidence.", "commentary"),
+                                             final_answer(answer)],
+            "a model that sends no phase": [final_answer(answer, None)],
+        }
         vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
-        with patch("harness.agent.search", return_value=vendor_call):
-            result = run_agent("Find companies", vendor_key="brave", client=client, config=AgentConfig(max_fetches=0))
-        self.assertEqual(result.status, "ok", result.error)
-        self.assertEqual([company.name for company in parse_company_set(result.final_response)], ["Acme"])
+        for case, last_turn in cases.items():
+            with self.subTest(case=case):
+                client = FakeClient([
+                    FakeResponse({}, [{"type": "function_call", "name": "web_search", "call_id": "call-1",
+                                       "arguments": json.dumps({"query": "acme"})}]),
+                    FakeResponse({}, last_turn),
+                ])
+                with patch("harness.agent.search", return_value=vendor_call):
+                    result = run_agent("Find companies", vendor_key="brave", client=client,
+                                       config=AgentConfig(max_fetches=0))
+                self.assertEqual(result.status, "ok", result.error)
+                self.assertEqual([company.name for company in parse_company_set(result.final_response)], ["Acme"])
 
 
 class SearchThenAnswerClient(RawResponses):
@@ -353,9 +374,10 @@ class FakeResponse:
         return {"model": "gpt-5.6-sol", "output": self.output}
 
 
-def final_answer(text: str, phase: str = "final_answer") -> dict:
-    """A message item as the Responses API returns it."""
-    return {"type": "message", "role": "assistant", "phase": phase, "content": [{"type": "output_text", "text": text}]}
+def final_answer(text: str, phase: str | None = "final_answer") -> dict:
+    """A message item as the Responses API returns it; `phase` None leaves the field out, as the SDK dump does."""
+    item = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
+    return item if phase is None else {**item, "phase": phase}
 
 
 class FakeResponses(RawResponses):

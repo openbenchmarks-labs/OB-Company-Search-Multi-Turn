@@ -307,11 +307,11 @@ def _response_dict(response: Any) -> dict[str, Any]:
 
 
 def _final_answer(response: dict[str, Any]) -> str:
-    """The turn's final_answer message; a commentary message the model writes beside it is not the answer."""
+    """The turn's answer: every message not labelled commentary. A commentary line beside it is not the answer."""
     return "".join(
         part.get("text", "")
         for item in response.get("output") or []
-        if item.get("type") == "message" and item.get("phase") == "final_answer"
+        if item.get("type") == "message" and item.get("phase") != "commentary"
         for part in item.get("content") or []
         if part.get("type") == "output_text"
     ).strip()
@@ -412,10 +412,12 @@ def _budget(config: AgentConfig, allow_fetch: bool) -> str:
 
 def _not_run_this_turn(config: AgentConfig, result: AgentResult, turn_index: int, noun: str, per_turn: int) -> dict[str, Any]:
     used, total = (len(result.searches), config.max_searches) if noun == "searches" else (len(result.fetches), config.max_fetches)
+    tool_turns_left = config.max_turns - turn_index - 1  # the last turn is for the answer only
+    later = "make this call again in a later turn" if tool_turns_left else "no later turn can call tools; answer next turn"
     return {
-        "error": f"not run: at most {per_turn} {noun} run in one turn; make this call again in a later turn",
+        "error": f"not run: at most {per_turn} {noun} run in one turn; {later}",
         f"{noun.replace(' ', '_')}_left": total - used,
-        "turns_left": config.max_turns - turn_index,
+        "turns_left_for_tools": tool_turns_left,
     }
 
 
