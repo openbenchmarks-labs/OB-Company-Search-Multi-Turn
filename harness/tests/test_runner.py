@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness.agent import AgentConfig, AgentResult, model_cost_from_responses, run_agent
+from harness.answer_parser import parse_company_set
 from harness.dataset import SCHEMA_VERSION, content_sha256, entity_key
 from harness.runner import RunnerConfig, execute, runner_plan
 from harness.tool_api import VendorCall
@@ -300,6 +301,22 @@ class TurnLimitTest(unittest.TestCase):
         })
 
 
+class FinalAnswerTest(unittest.TestCase):
+    def test_a_commentary_message_beside_the_answer_is_not_part_of_it(self) -> None:
+        answer = {"companies": [{"name": "Acme", "domain": "acme.example", "cited_urls": [], "evidence": []}]}
+        client = FakeClient([
+            FakeResponse({}, [{"type": "function_call", "name": "web_search", "call_id": "call-1",
+                               "arguments": json.dumps({"query": "acme"})}]),
+            FakeResponse({}, [final_answer("Checking the funding evidence.", "commentary"),
+                              final_answer(json.dumps(answer))]),
+        ])
+        vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
+        with patch("harness.agent.search", return_value=vendor_call):
+            result = run_agent("Find companies", vendor_key="brave", client=client, config=AgentConfig(max_fetches=0))
+        self.assertEqual(result.status, "ok", result.error)
+        self.assertEqual([company.name for company in parse_company_set(result.final_response)], ["Acme"])
+
+
 class SearchThenAnswerClient(RawResponses):
     """Searches once, then answers after it sees the search result; safe to share across threads."""
 
@@ -324,12 +341,21 @@ class FakeUsage:
 
 class FakeResponse:
     def __init__(self, payload: dict, output: list[dict] | None = None) -> None:
-        self.output = output or []
-        self.output_text = json.dumps(payload) if not self.output else ""
+        self.output = output or [final_answer(json.dumps(payload))]
         self.usage = FakeUsage()
 
+    @property
+    def output_text(self) -> str:
+        """As the SDK builds it: every message's text joined, commentary included."""
+        return "".join(part["text"] for item in self.output if item["type"] == "message" for part in item["content"])
+
     def model_dump(self, **_: object) -> dict:
-        return {"model": "gpt-5.6-sol", "output": [], "output_text": self.output_text}
+        return {"model": "gpt-5.6-sol", "output": self.output}
+
+
+def final_answer(text: str, phase: str = "final_answer") -> dict:
+    """A message item as the Responses API returns it."""
+    return {"type": "message", "role": "assistant", "phase": phase, "content": [{"type": "output_text", "text": text}]}
 
 
 class FakeResponses(RawResponses):

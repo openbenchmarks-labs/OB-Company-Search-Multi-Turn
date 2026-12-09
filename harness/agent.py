@@ -303,11 +303,18 @@ def _tool_output(call: Any, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _response_dict(response: Any) -> dict[str, Any]:
-    if hasattr(response, "model_dump"):
-        return response.model_dump(mode="json", exclude_none=True)
-    if isinstance(response, dict):
-        return response
-    return {"output_text": str(getattr(response, "output_text", ""))}
+    return response if isinstance(response, dict) else response.model_dump(mode="json", exclude_none=True)
+
+
+def _final_answer(response: dict[str, Any]) -> str:
+    """The turn's final_answer message; a commentary message the model writes beside it is not the answer."""
+    return "".join(
+        part.get("text", "")
+        for item in response.get("output") or []
+        if item.get("type") == "message" and item.get("phase") == "final_answer"
+        for part in item.get("content") or []
+        if part.get("type") == "output_text"
+    ).strip()
 
 
 def _usage(response: Any) -> tuple[int, int, int, int]:
@@ -487,7 +494,7 @@ def run_agent(
             result.output_tokens += output_tokens
             calls = _function_calls(response)
             if not calls:
-                result.final_response = str(getattr(response, "output_text", "") or "").strip()
+                result.final_response = _final_answer(result.model_responses[-1])
                 if not result.final_response:
                     raise RuntimeError(f"model returned no structured output on turn {turn_index}")
                 if spec.web_search and not any(trace.call.status == "ok" for trace in result.searches):
