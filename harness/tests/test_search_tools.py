@@ -324,12 +324,15 @@ class SearchToolsTest(unittest.TestCase):
         }) as custom_fetch:
             result = fetch("brave", "https://a.test", objective="Find evidence")
         self.assertEqual(result.status, "ok")
-        custom_fetch.assert_called_once_with("https://a.test", max_chars=12_000)
+        custom_fetch.assert_called_once_with("https://a.test", max_chars=12_000, waits=[])
 
 
 class PageReaderTest(unittest.TestCase):
-    def test_a_site_rate_limit_is_waited_out_and_left_out_of_latency(self) -> None:
+    def test_a_site_rate_limit_is_waited_out_and_every_wait_stays_out_of_latency(self) -> None:
         page_text = b"<html><title>Fund</title><body>" + b"Portfolio company Acme raised a round. " * 10 + b"</body></html>"
+        browser_page = {"requested_url": "https://a.test/fund", "final_url": "https://a.test/fund", "title": "Fund",
+                        "text": "Portfolio company Acme raised a round.", "truncated": False, "latency_ms": 5,
+                        "fetch_provider": "custom_playwright"}
 
         def reply(status: int, body: bytes) -> requests.Response:
             response = requests.Response()
@@ -337,19 +340,30 @@ class PageReaderTest(unittest.TestCase):
             response.headers["Content-Type"] = "text/html"
             return response
 
-        replies = [reply(429, b""), reply(429, b""), reply(200, page_text)]
-        session = SimpleNamespace(get=lambda *args, **kwargs: replies.pop(0))
-        waits: list[float] = []
-        with (
-            patch("harness.custom_fetch.assert_public_http_url"),
-            patch("harness.custom_fetch.session_for", return_value=session),
-            patch("harness.search_tools.fetch_page", partial(fetch_page, sleep_fn=waits.append)),
-        ):
-            call = fetch("brave", "https://a.test/fund", objective="Find evidence")
-        self.assertEqual(call.status, "ok", call.error)
-        self.assertIn("Portfolio company Acme", call.page["text"])
-        self.assertEqual(waits, [1, 2])
-        self.assertEqual([a.get("backoff_ms") for a in call.attempts], [1000, 2000, None])
+        thin = b"<p>hi</p>"
+        cases = {  # site replies, browser result, expected status, waits slept, backoff per stored attempt
+            "page after two 429s": ([(429, b""), (429, b""), (200, page_text)], browser_page, "ok", [1, 2],
+                                    [1000, 2000, None]),
+            "thin page after a 429, browser reads it": ([(429, b""), (200, thin)], browser_page, "ok", [1],
+                                                        [1000, None]),
+            "four 429s, browser blocked too": ([(429, b"")] * 4, RuntimeError("browser fetch returned HTTP 429"),
+                                               "error", [1, 2, 4], [1000, 2000, 4000]),
+        }
+        for case, (site, browser, status, slept, backoffs) in cases.items():
+            with self.subTest(case=case):
+                replies = [reply(code, body) for code, body in site]
+                session = SimpleNamespace(get=lambda *args, replies=replies, **kwargs: replies.pop(0))
+                waits: list[float] = []
+                with (
+                    patch("harness.custom_fetch.assert_public_http_url"),
+                    patch("harness.custom_fetch.session_for", return_value=session),
+                    patch("harness.custom_fetch.fetch_playwright", side_effect=[browser]),
+                    patch("harness.search_tools.fetch_page", partial(fetch_page, sleep_fn=waits.append)),
+                ):
+                    call = fetch("brave", "https://a.test/fund", objective="Find evidence")
+                self.assertEqual(call.status, status, call.error)
+                self.assertEqual(waits, slept)
+                self.assertEqual([a.get("backoff_ms") for a in call.attempts], backoffs)
 
 
 if __name__ == "__main__":

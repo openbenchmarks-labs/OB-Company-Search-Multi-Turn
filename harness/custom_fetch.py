@@ -319,15 +319,14 @@ def fetch_playwright(
 
 
 def _http_through_rate_limits(
-    url: str, *, max_chars: int, max_bytes: int, sleep_fn: Callable[[float], None],
+    url: str, *, waits: list[dict[str, Any]], max_chars: int, max_bytes: int, sleep_fn: Callable[[float], None],
 ) -> dict[str, Any]:
-    """A site's 429 is waited out (1, 2, 4 s) and asked again; each wait is listed so no latency counts it."""
-    waits: list[dict[str, Any]] = []
+    """A site's 429 is waited out (1, 2, 4 s) and asked again; each wait goes on `waits` so no latency counts it."""
     while True:
         started = time.perf_counter()
         connect_before = connect_ms()
         try:
-            return {**fetch_http(url, max_chars=max_chars, max_bytes=max_bytes), "rate_limit_waits": waits}
+            return fetch_http(url, max_chars=max_chars, max_bytes=max_bytes)
         except requests.HTTPError as exc:
             if exc.response is None or exc.response.status_code != 429 or len(waits) == RATE_LIMIT_RETRIES:
                 raise
@@ -342,15 +341,17 @@ def _http_through_rate_limits(
 def fetch_page(
     url: str,
     *,
+    waits: list[dict[str, Any]],
     max_chars: int = DEFAULT_MAX_CHARS,
     max_bytes: int = DEFAULT_MAX_BYTES,
     browser_fallback: bool = True,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Use bounded HTTP first, then Playwright for failures or thin pages."""
+    """Use bounded HTTP first, then Playwright for failures or thin pages. Rate-limit waits land on `waits`, page
+    or no page, so the caller can leave them out of every latency."""
     http_error: Exception | None = None
     try:
-        page = _http_through_rate_limits(url, max_chars=max_chars, max_bytes=max_bytes, sleep_fn=sleep_fn)
+        page = _http_through_rate_limits(url, waits=waits, max_chars=max_chars, max_bytes=max_bytes, sleep_fn=sleep_fn)
         if len(str(page.get("text") or "")) >= MIN_USEFUL_TEXT_CHARS or not browser_fallback:
             return page
     except Exception as exc:  # noqa: BLE001

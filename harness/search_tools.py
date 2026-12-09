@@ -150,14 +150,14 @@ def _assert_public_url(url: str) -> None:
 
 
 def _custom_fetch(url: str, max_chars: int) -> VendorCall:
+    waits: list[dict[str, Any]] = []
     try:
-        page = fetch_page(url, max_chars=max_chars)
+        page = fetch_page(url, max_chars=max_chars, waits=waits)
         return VendorCall(
             status="ok", latency_ms=page["latency_ms"],
             raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
             raw_response=page, error=None,
-            attempts=[*page.get("rate_limit_waits", []),
-                      {"attempt": len(page.get("rate_limit_waits", [])) + 1, "provider": page["fetch_provider"]}],
+            attempts=[*waits, {"attempt": len(waits) + 1, "provider": page["fetch_provider"]}],
             cost_usd=0.0, page=page,
         )
     except Exception as exc:  # noqa: BLE001
@@ -165,7 +165,7 @@ def _custom_fetch(url: str, max_chars: int) -> VendorCall:
             status="error", latency_ms=0,
             raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
             raw_response=None, error=f"{type(exc).__name__}: {exc}",
-            attempts=[], cost_usd=0.0,
+            attempts=waits, cost_usd=0.0,
         )
 
 
