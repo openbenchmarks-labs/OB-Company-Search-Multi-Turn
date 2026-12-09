@@ -17,6 +17,8 @@ from html.parser import HTMLParser
 from typing import Any, Callable
 from urllib.parse import urljoin, urlparse
 
+import requests
+
 from .tool_api import connect_ms, session_for
 
 
@@ -29,6 +31,7 @@ DEFAULT_MAX_BROWSERS = 4
 MIN_USEFUL_TEXT_CHARS = 200
 ALLOWED_CONTENT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 REDIRECT_STATUS = {301, 302, 303, 307, 308}
+RATE_LIMIT_RETRIES = 3
 
 
 def _int_env(name: str, default: int, minimum: int) -> int:
@@ -315,17 +318,40 @@ def fetch_playwright(
             browser.close()
 
 
+def _http_through_rate_limits(
+    url: str, *, waits: list[dict[str, Any]], max_chars: int, max_bytes: int, sleep_fn: Callable[[float], None],
+) -> dict[str, Any]:
+    """A site's 429 is waited out (1, 2, 4 s) and asked again; each wait goes on `waits` so no latency counts it."""
+    while True:
+        started = time.perf_counter()
+        connect_before = connect_ms()
+        try:
+            return fetch_http(url, max_chars=max_chars, max_bytes=max_bytes)
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 429 or len(waits) == RATE_LIMIT_RETRIES:
+                raise
+            backoff_s = min(2 ** len(waits), 8)
+            waits.append({
+                "attempt": len(waits) + 1, "status_code": 429, "backoff_ms": backoff_s * 1000,
+                "latency_ms": round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before)),
+            })
+            sleep_fn(backoff_s)
+
+
 def fetch_page(
     url: str,
     *,
+    waits: list[dict[str, Any]],
     max_chars: int = DEFAULT_MAX_CHARS,
     max_bytes: int = DEFAULT_MAX_BYTES,
     browser_fallback: bool = True,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Use bounded HTTP first, then Playwright for failures or thin pages."""
+    """Use bounded HTTP first, then Playwright for failures or thin pages. Rate-limit waits land on `waits`, page
+    or no page, so the caller can leave them out of every latency."""
     http_error: Exception | None = None
     try:
-        page = fetch_http(url, max_chars=max_chars, max_bytes=max_bytes)
+        page = _http_through_rate_limits(url, waits=waits, max_chars=max_chars, max_bytes=max_bytes, sleep_fn=sleep_fn)
         if len(str(page.get("text") or "")) >= MIN_USEFUL_TEXT_CHARS or not browser_fallback:
             return page
     except Exception as exc:  # noqa: BLE001

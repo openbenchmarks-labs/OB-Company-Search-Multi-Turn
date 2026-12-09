@@ -37,6 +37,7 @@ def _artifact(trial: int, *, correct: bool) -> dict:
             ],
         },
         "trial_index": trial,
+        "agent_config": {"model": "gpt-6.1-sol", "max_turns": 8, "model_input_usd_per_million": 2.0},
         "result": {
             "status": "ok",
             "latency_ms": trial * 100,
@@ -44,6 +45,7 @@ def _artifact(trial: int, *, correct: bool) -> dict:
             "model_cost_usd": 0.01,
             "searches": [],
             "fetches": [],
+            "raw_model_response": {"protocol_version": "company-research-agent-v3"},
         },
         "parsed_companies": companies,
         "parse_error": None,
@@ -95,6 +97,24 @@ class JudgeTest(unittest.TestCase):
         artifacts[1]["result"].update(status="error", stop_reason="model call failed")
         with self.assertRaisesRegex(ValueError, "search_only/brave stopped early"):
             build_leaderboard(artifacts)
+
+    def test_a_board_of_setups_run_with_different_protocols_or_settings_is_refused(self) -> None:
+        changes = {
+            "different agent protocols": lambda a: a["result"]["raw_model_response"].update(protocol_version="v2"),
+            "different agent settings": lambda a: a["agent_config"].update(max_turns=3),
+        }
+        for message, change in changes.items():
+            with self.subTest(message=message):
+                artifacts = [_artifact(trial, correct=True) for trial in (1, 2, 3)]
+                other = [_artifact(trial, correct=True) for trial in (1, 2, 3)]
+                for artifact in other:
+                    artifact["vendor_key"] = "serp"
+                    change(artifact)
+                with self.assertRaisesRegex(ValueError, message):
+                    build_leaderboard(artifacts + other)
+        repriced = [_artifact(trial, correct=True) for trial in (1, 2, 3)]
+        repriced[0]["agent_config"]["model_input_usd_per_million"] = 5.0
+        self.assertEqual(len(build_leaderboard(repriced)["boards"]["search_only"]), 1)
 
     def test_an_answer_without_accents_matches_an_accented_list_name(self) -> None:
         artifact = _artifact(1, correct=True)

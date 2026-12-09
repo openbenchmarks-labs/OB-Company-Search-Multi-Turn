@@ -177,6 +177,16 @@ def build_leaderboard(
     if len(receipts) != 1 or not all(next(iter(receipts), (None, None))):
         raise ValueError("all artifacts must carry one identical dataset slug and content hash")
     dataset_slug, dataset_sha256 = next(iter(receipts))
+    protocols = {artifact["result"]["raw_model_response"].get("protocol_version") for artifact in artifact_list}
+    if len(protocols) != 1:
+        raise ValueError(f"artifacts were made with different agent protocols: {sorted(map(str, protocols))}")
+    settings: dict[str, set[str]] = defaultdict(set)
+    for artifact in artifact_list:
+        agent = {k: v for k, v in (artifact.get("agent_config") or {}).items() if not k.endswith("_usd_per_million")}
+        settings[artifact["research_mode"]].add(json.dumps(agent, sort_keys=True))
+    mixed = sorted(mode for mode, values in settings.items() if len(values) != 1)
+    if mixed:
+        raise ValueError(f"setups in {', '.join(mixed)} ran with different agent settings (model, budgets or effort)")
     scored = [score_artifact(artifact) for artifact in artifact_list]
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in scored:

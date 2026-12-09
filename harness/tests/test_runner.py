@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness.agent import AgentConfig, AgentResult, model_cost_from_responses, run_agent
+from harness.answer_parser import parse_company_set
 from harness.dataset import SCHEMA_VERSION, content_sha256, entity_key
 from harness.runner import RunnerConfig, execute, runner_plan
 from harness.tool_api import VendorCall
@@ -111,6 +113,30 @@ class RunnerTest(unittest.TestCase):
             artifact = json.loads(paths[0].read_text())
             self.assertEqual(artifact["dataset"]["slug"], "test-dataset")
             self.assertEqual(artifact["parsed_companies"][0]["name"], "Acme")
+
+    def test_a_resume_into_trials_made_with_other_inputs_is_refused_before_any_call(self) -> None:
+        changes = {
+            "model": lambda config: replace(config, agent=replace(config.agent, model="gpt-6.1-sol")),
+            "turn budget": lambda config: replace(config, agent=replace(config.agent, max_turns=6)),
+            "answer key": lambda config: config,
+        }
+        for change, edit in changes.items():
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config = _two_question_config(root, ("brave",))
+                answer = AgentResult("q", "brave", json.dumps({"companies": []}), "ok", None, 10)
+                with patch("harness.runner.run_agent", return_value=answer):
+                    execute(config, object())
+                if change == "answer key":
+                    payload = json.loads(config.dataset_path.read_text())
+                    payload["cases"][0]["gold"][0]["domain"] = "acme.test"
+                    payload["content_sha256"] = content_sha256(payload)
+                    config.dataset_path.write_text(json.dumps(payload))
+                saved = {path: path.read_text() for path in (root / "runs").rglob("trial-*.json")}
+                with patch("harness.runner.run_agent") as run, self.assertRaisesRegex(ValueError, "new --out-dir"):
+                    execute(edit(config), object())
+                run.assert_not_called()
+                self.assertEqual({path: path.read_text() for path in saved}, saved)
 
     def test_search_only_rejects_fetch_budget(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -252,6 +278,66 @@ class ObjectiveSearchTest(unittest.TestCase):
                     self.assertNotIn("objective_fallbacks", result.raw_model_payload())
 
 
+class TurnLimitTest(unittest.TestCase):
+    def test_a_search_over_the_turn_limit_is_told_to_come_back_and_what_is_left(self) -> None:
+        searches = [{"type": "function_call", "name": "web_search", "call_id": f"call-{n}",
+                     "arguments": json.dumps({"query": f"q{n}"})} for n in (1, 2, 3)]
+        client = FakeClient([FakeResponse({}, searches), FakeResponse({"companies": []})])
+        vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
+        with patch("harness.agent.search", return_value=vendor_call):
+            result = run_agent("Find companies", vendor_key="brave", client=client, config=AgentConfig(max_fetches=0))
+        self.assertEqual(result.status, "ok", result.error)
+        self.assertEqual(len(result.searches), 2)
+        sent = client.responses.requests[1]["input"]
+        self.assertIn(
+            {"role": "system", "content": "Budget: 8 turns, the last one only for the answer; 14 searches, at most 2 "
+             "in one turn. A call over the per-turn limit does not run; make it again in a later turn."},
+            sent,
+        )
+        refused = next(item for item in sent if item.get("type") == "function_call_output" and item["call_id"] == "call-3")
+        self.assertEqual(json.loads(refused["output"]), {
+            "error": "not run: at most 2 searches run in one turn; make this call again in a later turn",
+            "searches_left": 12, "turns_left_for_tools": 6,
+        })
+
+    def test_on_the_last_turn_that_can_search_a_refused_call_is_told_to_answer_next(self) -> None:
+        searches = [{"type": "function_call", "name": "web_search", "call_id": f"call-{n}",
+                     "arguments": json.dumps({"query": f"q{n}"})} for n in (1, 2, 3)]
+        client = FakeClient([FakeResponse({}, searches), FakeResponse({"companies": []})])
+        vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
+        with patch("harness.agent.search", return_value=vendor_call):
+            run_agent("Find companies", vendor_key="brave", client=client, config=AgentConfig(max_turns=2, max_fetches=0))
+        sent = client.responses.requests[1]["input"]
+        refused = next(item for item in sent if item.get("type") == "function_call_output" and item["call_id"] == "call-3")
+        self.assertEqual(json.loads(refused["output"]), {
+            "error": "not run: at most 2 searches run in one turn; no later turn can call tools; answer next turn",
+            "searches_left": 12, "turns_left_for_tools": 0,
+        })
+
+
+class FinalAnswerTest(unittest.TestCase):
+    def test_the_answer_is_every_message_not_labelled_commentary(self) -> None:
+        answer = json.dumps({"companies": [{"name": "Acme", "domain": "acme.example", "cited_urls": [], "evidence": []}]})
+        cases = {
+            "commentary before the answer": [final_answer("Checking the funding evidence.", "commentary"),
+                                             final_answer(answer)],
+            "a model that sends no phase": [final_answer(answer, None)],
+        }
+        vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
+        for case, last_turn in cases.items():
+            with self.subTest(case=case):
+                client = FakeClient([
+                    FakeResponse({}, [{"type": "function_call", "name": "web_search", "call_id": "call-1",
+                                       "arguments": json.dumps({"query": "acme"})}]),
+                    FakeResponse({}, last_turn),
+                ])
+                with patch("harness.agent.search", return_value=vendor_call):
+                    result = run_agent("Find companies", vendor_key="brave", client=client,
+                                       config=AgentConfig(max_fetches=0))
+                self.assertEqual(result.status, "ok", result.error)
+                self.assertEqual([company.name for company in parse_company_set(result.final_response)], ["Acme"])
+
+
 class SearchThenAnswerClient(RawResponses):
     """Searches once, then answers after it sees the search result; safe to share across threads."""
 
@@ -276,12 +362,22 @@ class FakeUsage:
 
 class FakeResponse:
     def __init__(self, payload: dict, output: list[dict] | None = None) -> None:
-        self.output = output or []
-        self.output_text = json.dumps(payload) if not self.output else ""
+        self.output = output or [final_answer(json.dumps(payload))]
         self.usage = FakeUsage()
 
+    @property
+    def output_text(self) -> str:
+        """As the SDK builds it: every message's text joined, commentary included."""
+        return "".join(part["text"] for item in self.output if item["type"] == "message" for part in item["content"])
+
     def model_dump(self, **_: object) -> dict:
-        return {"model": "gpt-5.6-sol", "output": [], "output_text": self.output_text}
+        return {"model": "gpt-5.6-sol", "output": self.output}
+
+
+def final_answer(text: str, phase: str | None = "final_answer") -> dict:
+    """A message item as the Responses API returns it; `phase` None leaves the field out, as the SDK dump does."""
+    item = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}
+    return item if phase is None else {**item, "phase": phase}
 
 
 class FakeResponses(RawResponses):
