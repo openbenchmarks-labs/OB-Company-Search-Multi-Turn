@@ -252,6 +252,29 @@ class ObjectiveSearchTest(unittest.TestCase):
                     self.assertNotIn("objective_fallbacks", result.raw_model_payload())
 
 
+class TurnLimitTest(unittest.TestCase):
+    def test_a_search_over_the_turn_limit_is_told_to_come_back_and_what_is_left(self) -> None:
+        searches = [{"type": "function_call", "name": "web_search", "call_id": f"call-{n}",
+                     "arguments": json.dumps({"query": f"q{n}"})} for n in (1, 2, 3)]
+        client = FakeClient([FakeResponse({}, searches), FakeResponse({"companies": []})])
+        vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
+        with patch("harness.agent.search", return_value=vendor_call):
+            result = run_agent("Find companies", vendor_key="brave", client=client, config=AgentConfig(max_fetches=0))
+        self.assertEqual(result.status, "ok", result.error)
+        self.assertEqual(len(result.searches), 2)
+        sent = client.responses.requests[1]["input"]
+        self.assertIn(
+            {"role": "system", "content": "Budget: 8 turns, the last one only for the answer; 14 searches, at most 2 "
+             "in one turn. A call over the per-turn limit does not run; make it again in a later turn."},
+            sent,
+        )
+        refused = next(item for item in sent if item.get("type") == "function_call_output" and item["call_id"] == "call-3")
+        self.assertEqual(json.loads(refused["output"]), {
+            "error": "not run: at most 2 searches run in one turn; make this call again in a later turn",
+            "searches_left": 12, "turns_left": 7,
+        })
+
+
 class SearchThenAnswerClient(RawResponses):
     """Searches once, then answers after it sees the search result; safe to share across threads."""
 

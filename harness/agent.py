@@ -23,7 +23,7 @@ MODEL_LIST_PRICES: dict[str, tuple[float, float, float, float]] = {
     "gpt-5.6-sol": (5.0, 0.5, 6.25, 30.0),
     "gpt-6.1-sol": (2.0, 0.10, 2.50, 10.0),
 }
-PROTOCOL_VERSION = "company-research-agent-v2"
+PROTOCOL_VERSION = "company-research-agent-v3"
 OUTPUT_SCHEMA_VERSION = "company-set-v1"
 PARSER_VERSION = "structured-company-set-v1"
 
@@ -391,6 +391,27 @@ def _flag_objective_fallback(result: AgentResult, tool: str, turn_index: int, ca
     )
 
 
+def _budget(config: AgentConfig, allow_fetch: bool) -> str:
+    """Stated up front: without it the model read a refused over-the-limit call as the end of its searches."""
+    def limit(total: int, per_turn: int | None, noun: str) -> str:
+        return f"{total} {noun}" + (f", at most {per_turn} in one turn" if per_turn is not None else "")
+
+    limits = [limit(config.max_searches, config.max_searches_per_turn, "searches")]
+    if allow_fetch:
+        limits.append(limit(config.max_fetches, config.max_fetches_per_turn, "page fetches"))
+    return (f"Budget: {config.max_turns} turns, the last one only for the answer; {'; '.join(limits)}. "
+            "A call over the per-turn limit does not run; make it again in a later turn.")
+
+
+def _not_run_this_turn(config: AgentConfig, result: AgentResult, turn_index: int, noun: str, per_turn: int) -> dict[str, Any]:
+    used, total = (len(result.searches), config.max_searches) if noun == "searches" else (len(result.fetches), config.max_fetches)
+    return {
+        "error": f"not run: at most {per_turn} {noun} run in one turn; make this call again in a later turn",
+        f"{noun.replace(' ', '_')}_left": total - used,
+        "turns_left": config.max_turns - turn_index,
+    }
+
+
 def run_agent(
     question: str,
     *,
@@ -408,6 +429,7 @@ def run_agent(
     tools = [*([search_tool] if spec.web_search else []), *([fetch_tool] if allow_fetch else [])]
     conversation: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT if spec.web_search else NO_SEARCH_PROMPT},
+        *([{"role": "system", "content": _budget(config, allow_fetch)}] if tools else []),
         {"role": "user", "content": question},
     ]
     allowed_fetch_urls: set[str] = set()
@@ -488,10 +510,11 @@ def run_agent(
                         }))
                         continue
                     if len(result.searches) >= config.max_searches:
-                        conversation.append(_tool_output(call, {"error": "search budget exhausted; answer now"}))
+                        conversation.append(_tool_output(call, {"error": f"not run: all {config.max_searches} searches are used"}))
                         continue
                     if config.max_searches_per_turn is not None and searches_this_turn >= config.max_searches_per_turn:
-                        conversation.append(_tool_output(call, {"error": "per-turn search budget exhausted"}))
+                        conversation.append(_tool_output(call, _not_run_this_turn(
+                            config, result, turn_index, "searches", config.max_searches_per_turn)))
                         continue
                     searches_this_turn += 1
                     search_kwargs: dict[str, Any] = {"max_results": config.max_results}
@@ -528,10 +551,11 @@ def run_agent(
                         conversation.append(_tool_output(call, {"error": "vendor-native web_fetch is unavailable"}))
                         continue
                     if len(result.fetches) >= config.max_fetches:
-                        conversation.append(_tool_output(call, {"error": "fetch budget exhausted; answer now"}))
+                        conversation.append(_tool_output(call, {"error": f"not run: all {config.max_fetches} page fetches are used"}))
                         continue
                     if config.max_fetches_per_turn is not None and fetches_this_turn >= config.max_fetches_per_turn:
-                        conversation.append(_tool_output(call, {"error": "per-turn fetch budget exhausted"}))
+                        conversation.append(_tool_output(call, _not_run_this_turn(
+                            config, result, turn_index, "page fetches", config.max_fetches_per_turn)))
                         continue
                     if not url or normalized not in allowed_fetch_urls:
                         conversation.append(_tool_output(call, {"error": "URL must exactly match a prior search result"}))
