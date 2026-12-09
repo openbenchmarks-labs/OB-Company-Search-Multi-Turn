@@ -9,7 +9,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .agent import AgentConfig, model_cost_from_responses, result_manifest, run_agent
+from .agent import (
+    PROTOCOL_VERSION,
+    AgentConfig,
+    model_cost_from_responses,
+    result_manifest,
+    run_agent,
+)
 from .answer_parser import parse_company_set
 from .dataset import load_artifact
 from .model_client import required_model_env
@@ -136,20 +142,38 @@ def _artifact_path(
     )
 
 
-def _existing_is_complete(path: Path, retry_errors: bool, latency: bool) -> bool:
-    if not path.is_file():
-        return False
-    try:
-        artifact = json.loads(path.read_text())
-        result = artifact["result"]
-        status = result["status"]
-    except (OSError, KeyError, TypeError, json.JSONDecodeError):
-        return False
-    if bool(artifact.get("latency")) != latency:
-        return False
-    if result.get("stop_reason"):
-        return False
-    return status == "ok" or (status == "error" and not retry_errors)
+def _completed_trials(
+    config: RunnerConfig, dataset: dict[str, Any], cases: list[dict[str, Any]],
+) -> set[Path]:
+    receipt = {"slug": dataset["dataset"]["slug"], "content_sha256": dataset["content_sha256"]}
+    agent = {
+        name: value for name, value in asdict(config.agent).items()
+        if not name.endswith("_usd_per_million")
+    }
+    complete = set()
+    for vendor in config.vendor_keys:
+        for case in cases:
+            for trial in range(1, config.trial_count + 1):
+                path = _artifact_path(config, receipt["slug"], vendor, case["case_key"], trial)
+                if not path.is_file():
+                    continue
+                try:
+                    artifact = json.loads(path.read_text())
+                    result = artifact["result"]
+                    status = result["status"]
+                    protocol = result["raw_model_response"]["protocol_version"]
+                    saved_agent = {
+                        name: value for name, value in artifact["agent_config"].items()
+                        if not name.endswith("_usd_per_million")
+                    }
+                except (OSError, KeyError, AttributeError, TypeError, json.JSONDecodeError) as exc:
+                    raise ValueError(f"cannot resume from unreadable trial {path}; use a new --out-dir") from exc
+                if (artifact["dataset"] != receipt or saved_agent != agent or protocol != PROTOCOL_VERSION
+                        or bool(artifact.get("latency")) != config.latency):
+                    raise ValueError(f"trial {path} used different run inputs; use a new --out-dir")
+                if not result.get("stop_reason") and (status == "ok" or (status == "error" and not config.retry_errors)):
+                    complete.add(path)
+    return complete
 
 
 def _reprice_saved(path: Path, agent: AgentConfig) -> None:
@@ -172,6 +196,7 @@ def _run_trial(
     case: dict[str, Any],
     vendor_key: str,
     trial_index: int,
+    complete: set[Path],
 ) -> dict[str, Any]:
     path = _artifact_path(
         config,
@@ -180,7 +205,7 @@ def _run_trial(
         case["case_key"],
         trial_index,
     )
-    if _existing_is_complete(path, config.retry_errors, config.latency):
+    if path in complete:
         _reprice_saved(path, config.agent)
         return {"status": "skipped", "path": str(path)}
     result = run_agent(
@@ -231,15 +256,12 @@ def execute(config: RunnerConfig, client: Any) -> dict[str, Any]:
     board refuses to build, and a resumed run retries the stopped trials."""
     config.validate()
     dataset, cases = _selected_cases(config)
+    complete = _completed_trials(config, dataset, cases)
 
     def run_vendor(vendor_key: str) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
         if config.latency and VENDORS[vendor_key].web_search and any(
-            not _existing_is_complete(
-                _artifact_path(config, dataset["dataset"]["slug"], vendor_key, case["case_key"], 1),
-                config.retry_errors,
-                config.latency,
-            )
+            _artifact_path(config, dataset["dataset"]["slug"], vendor_key, case["case_key"], 1) not in complete
             for case in cases
         ):
             search(vendor_key, "company search warm-up", max_results=config.agent.max_results,
@@ -258,6 +280,7 @@ def execute(config: RunnerConfig, client: Any) -> dict[str, Any]:
                         case=case,
                         vendor_key=vendor_key,
                         trial_index=trial_index,
+                        complete=complete,
                     )
                     for trial_index in range(1, config.trial_count + 1)
                 ]

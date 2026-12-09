@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -111,6 +112,30 @@ class RunnerTest(unittest.TestCase):
             artifact = json.loads(paths[0].read_text())
             self.assertEqual(artifact["dataset"]["slug"], "test-dataset")
             self.assertEqual(artifact["parsed_companies"][0]["name"], "Acme")
+
+    def test_a_resume_into_trials_made_with_other_inputs_is_refused_before_any_call(self) -> None:
+        changes = {
+            "model": lambda config: replace(config, agent=replace(config.agent, model="gpt-6.1-sol")),
+            "turn budget": lambda config: replace(config, agent=replace(config.agent, max_turns=6)),
+            "answer key": lambda config: config,
+        }
+        for change, edit in changes.items():
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config = _two_question_config(root, ("brave",))
+                answer = AgentResult("q", "brave", json.dumps({"companies": []}), "ok", None, 10)
+                with patch("harness.runner.run_agent", return_value=answer):
+                    execute(config, object())
+                if change == "answer key":
+                    payload = json.loads(config.dataset_path.read_text())
+                    payload["cases"][0]["gold"][0]["domain"] = "acme.test"
+                    payload["content_sha256"] = content_sha256(payload)
+                    config.dataset_path.write_text(json.dumps(payload))
+                saved = {path: path.read_text() for path in (root / "runs").rglob("trial-*.json")}
+                with patch("harness.runner.run_agent") as run, self.assertRaisesRegex(ValueError, "new --out-dir"):
+                    execute(edit(config), object())
+                run.assert_not_called()
+                self.assertEqual({path: path.read_text() for path in saved}, saved)
 
     def test_search_only_rejects_fetch_budget(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
