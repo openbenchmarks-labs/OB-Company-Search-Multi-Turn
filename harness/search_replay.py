@@ -26,22 +26,31 @@ WARM_UP_QUERY = "company search warm-up"
 
 
 def stored_searches(source: Path, vendor_keys: tuple[str, ...] | None) -> dict[str, list[dict[str, Any]]]:
-    """Each setup's stored search requests, in trial and turn order."""
+    """Each setup's distinct stored search requests, in trial and turn order. A query and objective are taken once:
+    trials of a question often open with the same search, and its second send in the pass could come from the
+    vendor's cache. A request kept once carries the latest time it was stored, for the source age check."""
     by_setup: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    taken: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     for path in sorted(source.rglob("trial-*.json")):
         artifact = json.loads(path.read_text())
         vendor = artifact["vendor_key"]
         if vendor_keys is not None and vendor not in vendor_keys:
             continue
         for trace in artifact["result"]["searches"]:
-            by_setup[vendor].append({
+            objective = (trace["call"]["raw_request"].get("body") or {}).get("objective")
+            key = (vendor, trace["query"], objective)
+            if key in taken:
+                taken[key]["completed_at"] = max(taken[key]["completed_at"], artifact["completed_at"])
+                continue
+            taken[key] = {
                 "source": str(path),
                 "completed_at": artifact["completed_at"],
                 "query": trace["query"],
-                "objective": (trace["call"]["raw_request"].get("body") or {}).get("objective"),
+                "objective": objective,
                 "max_results": artifact["agent_config"]["max_results"],
                 "stored_request": trace["call"]["raw_request"],
-            })
+            }
+            by_setup[vendor].append(taken[key])
     return dict(by_setup)
 
 
