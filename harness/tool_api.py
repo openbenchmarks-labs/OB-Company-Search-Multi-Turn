@@ -145,6 +145,13 @@ class OurSideError(StopTool):
     reason = "our side failed"
 
 
+class ReaderBlocked(RuntimeError):
+    """A page read failed. Unlike a StopTool it ends only this trial: unscored, and a resumed run asks
+    the question again."""
+
+    reason = "page read failed"
+
+
 def tool_config(tool: str) -> dict[str, Any]:
     return yaml.safe_load((TOOLS_DIR / f"{tool}.yaml").read_text(encoding="utf-8"))
 

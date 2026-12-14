@@ -32,6 +32,12 @@ MIN_USEFUL_TEXT_CHARS = 200
 ALLOWED_CONTENT_TYPES = ("text/html", "application/xhtml+xml", "text/plain")
 REDIRECT_STATUS = {301, 302, 303, 307, 308}
 RATE_LIMIT_RETRIES = 3
+# Statuses that end a page read as our failure (after the 429 waits).
+BLOCKED_STATUS = {401, 403, 429, 451}
+
+
+class PageBlocked(RuntimeError):
+    """A page read that ended on one of BLOCKED_STATUS on every path."""
 
 
 def _int_env(name: str, default: int, minimum: int) -> int:
@@ -361,8 +367,19 @@ def fetch_page(
     try:
         return fetch_playwright(url, max_chars=max_chars, max_bytes=max_bytes)
     except Exception as browser_error:
+        blocked = sorted(code for code in (_status_of(http_error), _status_of(browser_error)) if code in BLOCKED_STATUS)
+        failure = PageBlocked if blocked else RuntimeError
+        prefix = f"page read failed (HTTP {blocked[0]}): " if blocked else ""
         if http_error is not None:
-            raise RuntimeError(
-                f"HTTP fetch failed ({http_error}); Playwright fallback failed ({browser_error})"
+            raise failure(
+                f"{prefix}HTTP fetch failed ({http_error}); Playwright fallback failed ({browser_error})"
             ) from browser_error
-        raise RuntimeError(f"HTTP fetch returned thin text; Playwright fallback failed ({browser_error})") from browser_error
+        raise failure(f"{prefix}HTTP fetch returned thin text; Playwright fallback failed ({browser_error})") from browser_error
+
+
+def _status_of(error: Exception | None) -> int | None:
+    """The HTTP status a failed read ended on: a requests error's response, or the browser's "returned HTTP N"."""
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        return error.response.status_code
+    match = re.search(r"returned HTTP (\d{3})", str(error or ""))
+    return int(match.group(1)) if match else None

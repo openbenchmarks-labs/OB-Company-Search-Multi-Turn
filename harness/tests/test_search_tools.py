@@ -349,6 +349,9 @@ class PageReaderTest(unittest.TestCase):
             "four 429s, browser blocked too": ([(429, b"")] * 4, RuntimeError("browser fetch returned HTTP 429"),
                                                "error", [1, 2, 4], [1000, 2000, 4000]),
         }
+        refused = {  # which failed reads are tagged
+            "four 429s, browser blocked too": True,
+        }
         for case, (site, browser, status, slept, backoffs) in cases.items():
             with self.subTest(case=case):
                 replies = [reply(code, body) for code, body in site]
@@ -364,6 +367,32 @@ class PageReaderTest(unittest.TestCase):
                 self.assertEqual(call.status, status, call.error)
                 self.assertEqual(waits, slept)
                 self.assertEqual([a.get("backoff_ms") for a in call.attempts], backoffs)
+                self.assertEqual(str(call.error or "").startswith("PageBlocked:"), refused.get(case, False))
+
+    def test_blocking_statuses_are_tagged_and_a_missing_page_is_not(self) -> None:
+        def reply(status: int) -> requests.Response:
+            response = requests.Response()
+            response.status_code, response.url, response.raw = status, "https://a.test/p", io.BytesIO(b"")
+            response.headers["Content-Type"] = "text/html"
+            return response
+
+        cases = {  # site status, browser error, tagged
+            "403 both ways": (403, RuntimeError("browser fetch returned HTTP 403"), True),
+            "403, browser times out": (403, TimeoutError("navigation timeout"), True),
+            "404 both ways": (404, RuntimeError("browser fetch returned HTTP 404"), False),
+            "500, browser 403": (500, RuntimeError("browser fetch returned HTTP 403"), True),
+        }
+        for case, (status, browser, tagged) in cases.items():
+            with self.subTest(case=case):
+                session = SimpleNamespace(get=lambda *args, status=status, **kwargs: reply(status))
+                with (
+                    patch("harness.custom_fetch.assert_public_http_url"),
+                    patch("harness.custom_fetch.session_for", return_value=session),
+                    patch("harness.custom_fetch.fetch_playwright", side_effect=[browser]),
+                ):
+                    call = fetch("brave", "https://a.test/p", objective="Find evidence")
+                self.assertEqual(call.status, "error")
+                self.assertEqual(call.error.startswith("PageBlocked:"), tagged, call.error)
 
 
 if __name__ == "__main__":
