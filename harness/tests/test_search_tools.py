@@ -324,7 +324,33 @@ class SearchToolsTest(unittest.TestCase):
         }) as custom_fetch:
             result = fetch("brave", "https://a.test", objective="Find evidence")
         self.assertEqual(result.status, "ok")
-        custom_fetch.assert_called_once_with("https://a.test", max_chars=12_000, waits=[])
+        custom_fetch.assert_called_once_with("https://a.test", max_chars=None, waits=[])
+
+    def test_board_fetches_send_no_length_cap_and_keep_the_whole_page(self) -> None:
+        long_text = "x" * 50_000
+        cases = {
+            "exa_instant": ("EXA_API_KEY", {"results": [{"url": "https://a.test", "text": long_text}]},
+                            lambda body: body["text"], "maxCharacters"),
+            "parallel_advanced": ("PARALLEL_API_KEY", {"results": [{"url": "https://a.test", "full_content": long_text}]},
+                                  lambda body: body, "max_chars_total"),
+        }
+        for vendor, (env_key, response, options_of, cap_field) in cases.items():
+            with self.subTest(vendor=vendor):
+                vendor_call = VendorCall(status="ok", latency_ms=1, raw_request={}, raw_response=response,
+                                         error=None, attempts=[], cost_usd=None)
+                with (
+                    patch.dict(os.environ, {env_key: "test-key"}),
+                    patch("harness.search_tools._assert_public_url"),
+                    patch("harness.tool_api.request", return_value=vendor_call) as request,
+                ):
+                    result = fetch(vendor, "https://a.test", objective="Find evidence")
+                self.assertNotIn(cap_field, options_of(request.call_args.kwargs["body"]))
+                self.assertEqual(len(result.page["text"]), 50_000)
+                self.assertFalse(result.page["truncated"])
+
+    def test_search_snippets_are_not_cut(self) -> None:
+        payload = {"results": [{"url": "https://a.test", "title": "A", "snippet": "y" * 9_000}]}
+        self.assertEqual(len(parse_hits("keenable_pro", payload, 10)[0]["snippet"]), 9_000)
 
 
 class PageReaderTest(unittest.TestCase):

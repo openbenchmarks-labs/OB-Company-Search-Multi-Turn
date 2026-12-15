@@ -84,7 +84,7 @@ def parse_hits(vendor_key: str, payload: Any, max_results: int) -> list[dict[str
     return dedupe(_ADAPTER_BY_SETUP[vendor_key].parse_hits(payload, max_results), max_results)
 
 
-def read_page(vendor_key: str, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(vendor_key: str, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     spec = VENDORS[vendor_key]
     if not spec.native_fetch:
         raise RuntimeError(f"{vendor_key} has no vendor-native fetch adapter")
@@ -149,7 +149,7 @@ def _assert_public_url(url: str) -> None:
         raise ValueError("web_fetch blocks localhost and private networks")
 
 
-def _custom_fetch(url: str, max_chars: int) -> VendorCall:
+def _custom_fetch(url: str, max_chars: int | None) -> VendorCall:
     waits: list[dict[str, Any]] = []
     try:
         page = fetch_page(url, max_chars=max_chars, waits=waits)
@@ -169,7 +169,7 @@ def _custom_fetch(url: str, max_chars: int) -> VendorCall:
         )
 
 
-def fetch(vendor_key: str, url: str, *, objective: str, max_chars: int = 12_000) -> VendorCall:
+def fetch(vendor_key: str, url: str, *, objective: str, max_chars: int | None = None) -> VendorCall:
     spec = VENDORS[vendor_key]
     if spec.custom_fetch:
         return _custom_fetch(url, max_chars)

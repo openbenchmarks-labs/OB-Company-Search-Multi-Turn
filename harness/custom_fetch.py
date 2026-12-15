@@ -19,10 +19,10 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 
-from .tool_api import connect_ms, session_for
+from .tool_api import clip, connect_ms, session_for
 
 
-DEFAULT_MAX_CHARS = 12_000
+DEFAULT_MAX_CHARS: int | None = None  # pages go to the agent uncut
 DEFAULT_MAX_BYTES = 1_500_000
 DEFAULT_MAX_REDIRECTS = 5
 DEFAULT_NAVIGATION_TIMEOUT_MS = 12_000
@@ -157,21 +157,22 @@ def _page_result(
     status_code: int | None,
     content_type: str,
     bytes_read: int,
-    max_chars: int,
+    max_chars: int | None,
     max_bytes: int,
     latency_ms: int,
     provider: str,
 ) -> dict[str, Any]:
     clean = re.sub(r"\s+", " ", text).strip()
+    kept, cut = clip(clean, max_chars)
     return {
         "requested_url": requested_url,
         "final_url": final_url,
         "title": title.strip(),
-        "text": clean[:max_chars],
+        "text": kept,
         "status_code": status_code,
         "content_type": content_type,
         "bytes_read": bytes_read,
-        "truncated": len(clean) > max_chars or bytes_read >= max_bytes,
+        "truncated": cut or bytes_read >= max_bytes,
         "latency_ms": latency_ms,
         "fetch_provider": provider,
     }
@@ -180,7 +181,7 @@ def _page_result(
 def fetch_http(
     url: str,
     *,
-    max_chars: int = DEFAULT_MAX_CHARS,
+    max_chars: int | None = DEFAULT_MAX_CHARS,
     max_bytes: int = DEFAULT_MAX_BYTES,
     timeout: tuple[int, int] = (10, 25),
 ) -> dict[str, Any]:
@@ -266,7 +267,7 @@ def _browser_route(route: Any) -> None:
 def fetch_playwright(
     url: str,
     *,
-    max_chars: int = DEFAULT_MAX_CHARS,
+    max_chars: int | None = DEFAULT_MAX_CHARS,
     max_bytes: int = DEFAULT_MAX_BYTES,
 ) -> dict[str, Any]:
     """Render a JavaScript page with bounded concurrent Chromium instances."""
@@ -325,7 +326,7 @@ def fetch_playwright(
 
 
 def _http_through_rate_limits(
-    url: str, *, waits: list[dict[str, Any]], max_chars: int, max_bytes: int, sleep_fn: Callable[[float], None],
+    url: str, *, waits: list[dict[str, Any]], max_chars: int | None, max_bytes: int, sleep_fn: Callable[[float], None],
 ) -> dict[str, Any]:
     """A site's 429 is waited out (1, 2, 4 s) and asked again; each wait goes on `waits` so no latency counts it."""
     while True:
@@ -348,7 +349,7 @@ def fetch_page(
     url: str,
     *,
     waits: list[dict[str, Any]],
-    max_chars: int = DEFAULT_MAX_CHARS,
+    max_chars: int | None = DEFAULT_MAX_CHARS,
     max_bytes: int = DEFAULT_MAX_BYTES,
     browser_fallback: bool = True,
     sleep_fn: Callable[[float], None] = time.sleep,

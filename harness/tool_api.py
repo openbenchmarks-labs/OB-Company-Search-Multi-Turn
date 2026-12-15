@@ -315,19 +315,27 @@ def hit(url: Any, title: Any, snippet: Any, metadata: dict[str, Any] | None = No
     return {
         "url": str(url or ""),
         "title": str(title or ""),
-        "snippet": str(snippet or "")[:4000],
+        "snippet": str(snippet or ""),
         "metadata": metadata or {},
     }
 
 
-def page(spec: VendorSpec, url: str, text: Any, final_url: Any, title: Any, max_chars: int) -> dict[str, Any]:
+def clip(text: str, max_chars: int | None) -> tuple[str, bool]:
+    """The text cut to max_chars, and whether it was cut. None leaves it whole: board runs send pages uncut."""
+    if max_chars is None or len(text) <= max_chars:
+        return text, False
+    return text[:max_chars], True
+
+
+def page(spec: VendorSpec, url: str, text: Any, final_url: Any, title: Any, max_chars: int | None) -> dict[str, Any]:
     if not str(text).strip():
         raise RuntimeError(f"{spec.key} native fetch returned no page content")
+    kept, truncated = clip(str(text), max_chars)
     return {
         "requested_url": url,
         "final_url": str(final_url),
         "title": str(title),
-        "text": str(text)[:max_chars],
-        "truncated": len(str(text)) > max_chars,
+        "text": kept,
+        "truncated": truncated,
         "fetch_provider": spec.fetch_kind,
     }
