@@ -1,5 +1,5 @@
 tool: keenable
-# Keenable's pro and realtime modes, with snippets up to 4,000 characters, the settings OpenBenchmarks ran.
+# Keenable's pro and realtime modes. No snippet length is sent, so Keenable returns its own default.
 # Keenable has no page fetch, so pages come from the shared fetcher. It has no domain filter and applies site: in
 # the query itself, so site: stays as the agent wrote it. List price as on OB-Code-Websearch.
 setups:
@@ -11,7 +11,7 @@ setups:
     env_keys: [KEENABLE_API_KEY]
     native_fetch: false
     custom_fetch: true
-    request_config: {mode: pro, snippet_max_length: 4000}
+    request_config: {mode: pro}
     pricing:
       search_usd: 0.004
   keenable_realtime:
@@ -22,6 +22,6 @@ setups:
     env_keys: [KEENABLE_API_KEY]
     native_fetch: false
     custom_fetch: true
-    request_config: {mode: realtime, snippet_max_length: 4000}
+    request_config: {mode: realtime}
     pricing:
       search_usd: 0.004
