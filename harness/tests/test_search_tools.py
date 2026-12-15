@@ -1,16 +1,12 @@
 from __future__ import annotations
 
-import io
 import os
 import socket
 import unittest
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import requests
 
-from harness.custom_fetch import fetch_page
 from harness.search_tools import (
     VENDORS,
     capability_inventory,
@@ -122,11 +118,8 @@ class SearchToolsTest(unittest.TestCase):
             "perplexity", "seltz_companies", "keenable_pro", "keenable_realtime",
         ):
             self.assertTrue(capabilities[key]["native_fetch"])
-            self.assertFalse(capabilities[key]["custom_fetch"])
         for key in ("brave", "serp"):
-            self.assertFalse(capabilities[key]["native_fetch"])
-            self.assertTrue(capabilities[key]["custom_fetch"])
-        self.assertTrue(all(row["fetch_available"] for row in capabilities.values() if row["search"]))
+            self.assertFalse(capabilities[key]["native_fetch"] or capabilities[key]["fetch_available"])
         self.assertFalse(capabilities["no_search"]["search"] or capabilities["no_search"]["fetch_available"])
 
     def test_every_vendor_response_shape_produces_ranked_hits(self) -> None:
@@ -318,14 +311,8 @@ class SearchToolsTest(unittest.TestCase):
                 self.assertEqual(request.call_args.kwargs["url"], endpoint)
                 self.assertEqual(request.call_args.kwargs["method"], "POST")
 
-        with patch("harness.search_tools.fetch_page", return_value={
-            "requested_url": "https://a.test", "final_url": "https://a.test",
-            "title": "A", "text": "one", "truncated": False, "latency_ms": 1,
-            "fetch_provider": "http",
-        }) as custom_fetch:
-            result = fetch("brave", "https://a.test", objective="Find evidence")
-        self.assertEqual(result.status, "ok")
-        custom_fetch.assert_called_once_with("https://a.test", max_chars=None, waits=[])
+        result = fetch("brave", "https://a.test", objective="Find evidence")
+        self.assertEqual(result.status, "unavailable")
 
     def test_board_fetches_send_no_length_cap_and_keep_the_whole_page(self) -> None:
         long_text = "x" * 50_000
@@ -365,11 +352,9 @@ class SearchToolsTest(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {env_key: "test-key"}),
                     patch("harness.search_tools._assert_public_url"),
-                    patch("harness.search_tools.fetch_page") as our_reader,
                     patch("harness.tool_api.request", return_value=vendor_call) as request,
                 ):
                     result = fetch(vendor, "https://a.test", objective="Find evidence")
-                our_reader.assert_not_called()
                 self.assertEqual(request.call_args.kwargs["url"], endpoint)
                 self.assertEqual(request.call_args.kwargs["body"], body)
                 self.assertEqual(result.status, "ok")
@@ -401,74 +386,6 @@ class SearchToolsTest(unittest.TestCase):
     def test_search_snippets_are_not_cut(self) -> None:
         payload = {"results": [{"url": "https://a.test", "title": "A", "snippet": "y" * 9_000}]}
         self.assertEqual(len(parse_hits("keenable_pro", payload, 10)[0]["snippet"]), 9_000)
-
-
-class PageReaderTest(unittest.TestCase):
-    def test_a_site_rate_limit_is_waited_out_and_every_wait_stays_out_of_latency(self) -> None:
-        page_text = b"<html><title>Fund</title><body>" + b"Portfolio company Acme raised a round. " * 10 + b"</body></html>"
-        browser_page = {"requested_url": "https://a.test/fund", "final_url": "https://a.test/fund", "title": "Fund",
-                        "text": "Portfolio company Acme raised a round.", "truncated": False, "latency_ms": 5,
-                        "fetch_provider": "custom_playwright"}
-
-        def reply(status: int, body: bytes) -> requests.Response:
-            response = requests.Response()
-            response.status_code, response.url, response.raw = status, "https://a.test/fund", io.BytesIO(body)
-            response.headers["Content-Type"] = "text/html"
-            return response
-
-        thin = b"<p>hi</p>"
-        cases = {  # site replies, browser result, expected status, waits slept, backoff per stored attempt
-            "page after two 429s": ([(429, b""), (429, b""), (200, page_text)], browser_page, "ok", [1, 2],
-                                    [1000, 2000, None]),
-            "thin page after a 429, browser reads it": ([(429, b""), (200, thin)], browser_page, "ok", [1],
-                                                        [1000, None]),
-            "four 429s, browser blocked too": ([(429, b"")] * 4, RuntimeError("browser fetch returned HTTP 429"),
-                                               "error", [1, 2, 4], [1000, 2000, 4000]),
-        }
-        refused = {  # which failed reads are tagged
-            "four 429s, browser blocked too": True,
-        }
-        for case, (site, browser, status, slept, backoffs) in cases.items():
-            with self.subTest(case=case):
-                replies = [reply(code, body) for code, body in site]
-                session = SimpleNamespace(get=lambda *args, replies=replies, **kwargs: replies.pop(0))
-                waits: list[float] = []
-                with (
-                    patch("harness.custom_fetch.assert_public_http_url"),
-                    patch("harness.custom_fetch.session_for", return_value=session),
-                    patch("harness.custom_fetch.fetch_playwright", side_effect=[browser]),
-                    patch("harness.search_tools.fetch_page", partial(fetch_page, sleep_fn=waits.append)),
-                ):
-                    call = fetch("brave", "https://a.test/fund", objective="Find evidence")
-                self.assertEqual(call.status, status, call.error)
-                self.assertEqual(waits, slept)
-                self.assertEqual([a.get("backoff_ms") for a in call.attempts], backoffs)
-                self.assertEqual(str(call.error or "").startswith("PageBlocked:"), refused.get(case, False))
-
-    def test_blocking_statuses_are_tagged_and_a_missing_page_is_not(self) -> None:
-        def reply(status: int) -> requests.Response:
-            response = requests.Response()
-            response.status_code, response.url, response.raw = status, "https://a.test/p", io.BytesIO(b"")
-            response.headers["Content-Type"] = "text/html"
-            return response
-
-        cases = {  # site status, browser error, tagged
-            "403 both ways": (403, RuntimeError("browser fetch returned HTTP 403"), True),
-            "403, browser times out": (403, TimeoutError("navigation timeout"), True),
-            "404 both ways": (404, RuntimeError("browser fetch returned HTTP 404"), False),
-            "500, browser 403": (500, RuntimeError("browser fetch returned HTTP 403"), True),
-        }
-        for case, (status, browser, tagged) in cases.items():
-            with self.subTest(case=case):
-                session = SimpleNamespace(get=lambda *args, status=status, **kwargs: reply(status))
-                with (
-                    patch("harness.custom_fetch.assert_public_http_url"),
-                    patch("harness.custom_fetch.session_for", return_value=session),
-                    patch("harness.custom_fetch.fetch_playwright", side_effect=[browser]),
-                ):
-                    call = fetch("brave", "https://a.test/p", objective="Find evidence")
-                self.assertEqual(call.status, "error")
-                self.assertEqual(call.error.startswith("PageBlocked:"), tagged, call.error)
 
 
 if __name__ == "__main__":

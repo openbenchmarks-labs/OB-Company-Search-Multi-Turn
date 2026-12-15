@@ -126,25 +126,14 @@ class JudgeTest(unittest.TestCase):
             artifact["vendor_key"] = "keenable_pro"
         self.assertEqual(len(build_leaderboard(artifacts)["boards"]["search_and_fetch"]), 1)
 
-    def test_an_answer_failed_on_our_side_is_left_out_after_three_tries(self) -> None:
-        def blocked(trial: int, case_key: str, tries: int) -> dict:
-            artifact = _artifact(trial, correct=False)
-            artifact["case"] = {**artifact["case"], "case_key": case_key}
-            artifact["result"] = {**artifact["result"], "status": "error", "our_failure": "page read failed"}
-            artifact["our_failure_attempts"] = tries
-            return artifact
-
-        def answered(trial: int, case_key: str) -> dict:
-            artifact = _artifact(trial, correct=True)
-            artifact["case"] = {**artifact["case"], "case_key": case_key}
-            return artifact
-
-        with self.assertRaisesRegex(ValueError, "resume the run first"):
-            build_leaderboard([answered(1, "q-1"), blocked(1, "q-2", 2)], expected_trials=1)
-        board = build_leaderboard([answered(1, "q-1"), blocked(1, "q-2", 3)], expected_trials=1)
-        row = board["boards"]["search_only"][0]
-        self.assertEqual((row["question_count"], row["agent_run_count"], row["not_measured_run_count"]), (2, 1, 1))
-        self.assertEqual(row["f1"]["mean_pct"], 100.0)
+    def test_search_and_fetch_trials_read_by_our_old_page_reader_are_refused(self) -> None:
+        artifacts = [_artifact(trial, correct=True) for trial in (1, 2, 3)]
+        for artifact in artifacts:
+            artifact["research_mode"] = "search_and_fetch"
+            artifact["vendor_key"] = "keenable_pro"
+            artifact["vendor"] = {**artifact.get("vendor", {}), "custom_fetch": True}
+        with self.assertRaisesRegex(ValueError, "our old page reader"):
+            build_leaderboard(artifacts)
 
     def test_an_answer_without_accents_matches_an_accented_list_name(self) -> None:
         artifact = _artifact(1, correct=True)

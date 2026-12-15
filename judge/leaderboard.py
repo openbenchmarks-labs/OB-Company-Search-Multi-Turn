@@ -87,8 +87,6 @@ def score_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
         "trial_index": int(artifact["trial_index"]),
         "status": result.get("status"),
         "stop_reason": result.get("stop_reason"),
-        "our_failure": result.get("our_failure"),
-        "our_failure_attempts": int(artifact.get("our_failure_attempts") or (1 if result.get("our_failure") else 0)),
         "true_positive": true_positive,
         "false_positive": false_positive,
         "false_negative": false_negative,
@@ -101,10 +99,6 @@ def score_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
         "model_turn_count": int(result.get("model_turn_count") or 0),
         "cost_usd": total_cost,
     }
-
-
-# Same limit as harness.runner.OUR_FAILURE_ATTEMPTS: tries a trial gets before it is left unscored.
-OUR_FAILURE_ATTEMPTS = 3
 
 
 def load_artifacts(root: Path) -> list[dict[str, Any]]:
@@ -196,6 +190,11 @@ def build_leaderboard(
         raise ValueError(f"setups in {', '.join(mixed)} ran with different agent settings (model, budgets or effort)")
     assert_mode_allowed({a["vendor_key"] for a in artifact_list if a["research_mode"] == "search_and_fetch"},
                         "search_and_fetch")
+    # Pages read by our own page reader, removed in favour of each tool's own fetch, never reach a board.
+    reader = sorted({a["vendor_key"] for a in artifact_list
+                     if a["research_mode"] == "search_and_fetch" and a.get("vendor", {}).get("custom_fetch")})
+    if reader:
+        raise ValueError(f"{', '.join(reader)} search+fetch trials read pages with our old page reader; run them again")
     scored = [score_artifact(artifact) for artifact in artifact_list]
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in scored:
@@ -207,19 +206,9 @@ def build_leaderboard(
     if stopped:
         raise ValueError(f"{', '.join(stopped)} stopped early (tool account or model failure); resume the run first")
 
-    retry = sorted({f"{row['research_mode']}/{row['vendor_key']}" for row in scored
-                    if row["our_failure"] and row["our_failure_attempts"] < OUR_FAILURE_ATTEMPTS})
-    if retry:
-        raise ValueError(f"{', '.join(retry)} have trials to ask again (page read failed); "
-                         "resume the run first")
 
     boards: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for (mode, vendor_key), all_rows in grouped.items():
-        # Still failed after every try: left out of this setup's score and counted.
-        rows = [row for row in all_rows if not row["our_failure"]]
-        for trial in range(1, expected_trials + 1):
-            if not any(row["trial_index"] == trial for row in rows):
-                raise ValueError(f"{mode}/{vendor_key} trial {trial} has no scored answer")
+    for (mode, vendor_key), rows in grouped.items():
         trial_values = {
             metric: [
                 _mean([row for row in rows if row["trial_index"] == trial], metric)
@@ -235,10 +224,9 @@ def build_leaderboard(
             {
                 "vendor_key": vendor_key,
                 "vendor": rows[0]["vendor"],
-                "question_count": len({row["case_key"] for row in all_rows}),
+                "question_count": len({row["case_key"] for row in rows}),
                 "trial_count": expected_trials,
                 "agent_run_count": len(rows),
-                "not_measured_run_count": len(all_rows) - len(rows),
                 "error_run_count": sum(row["status"] != "ok" for row in rows),
                 **{metric: _percent_summary(values) for metric, values in trial_values.items()},
                 "cited_return_rate_pct": round(_mean(rows, "cited_return_rate") * 100, 2),

@@ -4,7 +4,7 @@ One `<tool>.yaml` file per search tool. Keeping each tool in its own file makes 
 
 Each file lists the tool's setups. A setup names the search endpoint and its settings, the API key it needs, how pages are fetched, and its list price per search and per page fetch.
 
-A setup with `native_fetch: true` reads pages through the tool's own fetch API. A setup with `custom_fetch: true` has no fetch API, so pages come from the shared fetcher in `harness/custom_fetch.py` at no charge.
+A setup with `native_fetch: true` reads pages through the tool's own fetch API. A setup without one has no `web_fetch` tool and runs in search-only mode only (`search_only: true`).
 
 A setup with `search_only: true` runs in search-only mode only: the runner won't start it in search+fetch and the judge won't put it on a search+fetch board. Brave and SERP have no fetch API, and Parallel runs search-only as its docs recommend.
 

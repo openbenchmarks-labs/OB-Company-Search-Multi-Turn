@@ -8,7 +8,6 @@ from importlib import import_module
 from typing import Any, Iterable
 from urllib.parse import urlparse
 
-from .custom_fetch import fetch_page
 from .tool_api import OurSideError, VendorCall, VendorSpec, load_setups
 
 # Each name is tools/<name>.yaml plus harness/adapters/<name>.py, in default run order.
@@ -48,8 +47,7 @@ def capability_inventory() -> list[dict[str, Any]]:
             "search": spec.web_search,
             "native_fetch": spec.native_fetch,
             "fetch_kind": spec.fetch_kind,
-            "custom_fetch": spec.custom_fetch,
-            "fetch_available": spec.native_fetch or spec.custom_fetch,
+            "fetch_available": spec.native_fetch,
         }
         for spec in VENDORS.values()
     ]
@@ -158,35 +156,13 @@ def _assert_public_url(url: str) -> None:
         raise ValueError("web_fetch blocks localhost and private networks")
 
 
-def _custom_fetch(url: str, max_chars: int | None) -> VendorCall:
-    waits: list[dict[str, Any]] = []
-    try:
-        page = fetch_page(url, max_chars=max_chars, waits=waits)
-        return VendorCall(
-            status="ok", latency_ms=page["latency_ms"],
-            raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
-            raw_response=page, error=None,
-            attempts=[*waits, {"attempt": len(waits) + 1, "provider": page["fetch_provider"]}],
-            cost_usd=0.0, page=page,
-        )
-    except Exception as exc:  # noqa: BLE001
-        return VendorCall(
-            status="error", latency_ms=0,
-            raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
-            raw_response=None, error=f"{type(exc).__name__}: {exc}",
-            attempts=waits, cost_usd=0.0,
-        )
-
-
 def fetch(vendor_key: str, url: str, *, objective: str, max_chars: int | None = None) -> VendorCall:
     spec = VENDORS[vendor_key]
-    if spec.custom_fetch:
-        return _custom_fetch(url, max_chars)
     if not spec.native_fetch:
         return VendorCall(
             status="unavailable", latency_ms=0,
             raw_request={"url": url, "vendor": vendor_key}, raw_response=None,
-            error="vendor-native web_fetch is unavailable; custom fetch is intentionally not implemented",
+            error="this setup has no fetch API",
             attempts=[], cost_usd=None,
         )
     _assert_public_url(url)

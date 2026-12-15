@@ -1,8 +1,7 @@
 """Shared pieces every search tool adapter uses.
 
 There is deliberately no generic HTTP fallback here. A tool without a
-documented native fetch endpoint exposes search only, or uses the reviewed
-custom fetch in custom_fetch.py when its setup says so.
+documented native fetch endpoint exposes search only.
 """
 
 from __future__ import annotations
@@ -101,7 +100,6 @@ class VendorSpec:
     fetch_kind: str | None
     request_config: dict[str, Any]
     fetch_unit_cost_usd: float | None = None
-    custom_fetch: bool = False
     web_search: bool = True
     search_only: bool = False  # never run in search+fetch
 
@@ -146,13 +144,6 @@ class OurSideError(StopTool):
     reason = "our side failed"
 
 
-class ReaderBlocked(RuntimeError):
-    """A page read failed. Unlike a StopTool it ends only this trial: unscored, and a resumed run asks
-    the question again."""
-
-    reason = "page read failed"
-
-
 def tool_config(tool: str) -> dict[str, Any]:
     return yaml.safe_load((TOOLS_DIR / f"{tool}.yaml").read_text(encoding="utf-8"))
 
@@ -174,7 +165,6 @@ def load_setups(tool: str) -> list[VendorSpec]:
             fetch_kind=setup.get("fetch_kind"),
             request_config=setup["request_config"],
             fetch_unit_cost_usd=pricing.get("fetch_usd"),
-            custom_fetch=setup.get("custom_fetch", False),
             web_search=setup.get("web_search", True),
             search_only=setup.get("search_only", False),
         ))

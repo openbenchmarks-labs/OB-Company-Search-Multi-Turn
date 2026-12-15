@@ -10,11 +10,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .agent import MODEL_LIST_PRICES, AgentConfig
-from .custom_fetch import validate_playwright_installation
 from .latency import unmarked_trials, write_report
 from .model_client import build_openai_client
 from .runner import RESEARCH_MODES, RunnerConfig, execute, runner_plan
-from .search_tools import DEFAULT_VENDOR_KEYS, VENDORS, validate_vendor_keys
+from .search_tools import DEFAULT_VENDOR_KEYS, validate_vendor_keys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -146,8 +145,6 @@ def main() -> int:
     missing = [name for name in plan["required_env_when_executed"] if not os.getenv(name, "").strip()]
     if missing:
         parser.error(f"missing environment variables: {', '.join(missing)}")
-    if args.research_mode == "search_and_fetch" and any(VENDORS[key].custom_fetch for key in vendors):
-        validate_playwright_installation()
 
     client = build_openai_client()
     result = execute(config, client)
