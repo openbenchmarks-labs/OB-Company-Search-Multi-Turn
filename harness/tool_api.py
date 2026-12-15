@@ -103,6 +103,7 @@ class VendorSpec:
     fetch_unit_cost_usd: float | None = None
     custom_fetch: bool = False
     web_search: bool = True
+    search_only: bool = False  # never run in search+fetch
 
     def public_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -175,6 +176,7 @@ def load_setups(tool: str) -> list[VendorSpec]:
             fetch_unit_cost_usd=pricing.get("fetch_usd"),
             custom_fetch=setup.get("custom_fetch", False),
             web_search=setup.get("web_search", True),
+            search_only=setup.get("search_only", False),
         ))
     return specs
 

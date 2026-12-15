@@ -21,6 +21,7 @@ from .dataset import load_artifact
 from .model_client import required_model_env
 from .search_tools import (
     VENDORS,
+    assert_mode_allowed,
     capability_inventory,
     required_env,
     search,
@@ -56,6 +57,7 @@ class RunnerConfig:
         if len(self.vendor_keys) != len(set(self.vendor_keys)):
             raise ValueError("vendor keys must be unique")
         validate_vendor_keys(self.vendor_keys)
+        assert_mode_allowed(self.vendor_keys, self.research_mode)
         if self.trial_count <= 0:
             raise ValueError("trial_count must be positive")
         if self.vendor_concurrency <= 0 or self.trial_concurrency <= 0:

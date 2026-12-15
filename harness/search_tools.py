@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 from importlib import import_module
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import urlparse
 
 from .custom_fetch import fetch_page
@@ -63,6 +63,15 @@ def validate_vendor_keys(vendor_keys: list[str] | tuple[str, ...]) -> None:
     unknown = sorted(set(vendor_keys) - set(VENDORS))
     if unknown:
         raise ValueError(f"unknown company-research vendors: {unknown}")
+
+
+def assert_mode_allowed(vendor_keys: Iterable[str], research_mode: str) -> None:
+    """Setups marked search_only (Brave, SERP, Parallel) are never run or scored in search+fetch."""
+    if research_mode != "search_and_fetch":
+        return
+    blocked = sorted({key for key in vendor_keys if key in VENDORS and VENDORS[key].search_only})
+    if blocked:
+        raise ValueError(f"{', '.join(blocked)} run in search-only mode only (search_only in tools/)")
 
 
 def dedupe(hits: list[dict[str, Any]], max_results: int) -> list[dict[str, Any]]:

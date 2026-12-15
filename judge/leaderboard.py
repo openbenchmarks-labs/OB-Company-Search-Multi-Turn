@@ -12,6 +12,7 @@ from typing import Any, Iterable
 from urllib.parse import urlparse
 
 from harness.dataset import normalize_company_name
+from harness.search_tools import assert_mode_allowed
 
 
 QUALITY_METRICS = ("precision", "recall", "f1", "exact_set_accuracy")
@@ -193,6 +194,8 @@ def build_leaderboard(
     mixed = sorted(mode for mode, values in settings.items() if len(values) != 1)
     if mixed:
         raise ValueError(f"setups in {', '.join(mixed)} ran with different agent settings (model, budgets or effort)")
+    assert_mode_allowed({a["vendor_key"] for a in artifact_list if a["research_mode"] == "search_and_fetch"},
+                        "search_and_fetch")
     scored = [score_artifact(artifact) for artifact in artifact_list]
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in scored:

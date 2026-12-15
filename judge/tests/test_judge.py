@@ -116,6 +116,16 @@ class JudgeTest(unittest.TestCase):
         repriced[0]["agent_config"]["model_input_usd_per_million"] = 5.0
         self.assertEqual(len(build_leaderboard(repriced)["boards"]["search_only"]), 1)
 
+    def test_a_search_and_fetch_board_with_a_search_only_setup_is_refused(self) -> None:
+        artifacts = [_artifact(trial, correct=True) for trial in (1, 2, 3)]
+        for artifact in artifacts:
+            artifact["research_mode"] = "search_and_fetch"
+        with self.assertRaisesRegex(ValueError, "brave run in search-only mode only"):
+            build_leaderboard(artifacts)
+        for artifact in artifacts:
+            artifact["vendor_key"] = "keenable_pro"
+        self.assertEqual(len(build_leaderboard(artifacts)["boards"]["search_and_fetch"]), 1)
+
     def test_an_answer_failed_on_our_side_is_left_out_after_three_tries(self) -> None:
         def blocked(trial: int, case_key: str, tries: int) -> dict:
             artifact = _artifact(trial, correct=False)

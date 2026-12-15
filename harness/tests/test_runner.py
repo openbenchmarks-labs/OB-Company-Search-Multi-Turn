@@ -73,6 +73,23 @@ class RunnerTest(unittest.TestCase):
             self.assertIn("local JSON only", plan["writes"])
             self.assertFalse((root / "runs").exists())
 
+    def test_search_only_setups_are_refused_in_search_and_fetch(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = root / "dataset.json"
+            _dataset(dataset)
+            for vendor in ("brave", "serp", "parallel_advanced", "parallel_fast"):
+                with self.subTest(vendor=vendor):
+                    config = RunnerConfig(dataset_path=dataset, output_dir=root / "runs", vendor_keys=(vendor, "exa_instant"),
+                                          trial_count=1, research_mode="search_and_fetch", agent=AgentConfig())
+                    with self.assertRaisesRegex(ValueError, f"{vendor} run in search-only mode only"):
+                        runner_plan(config)
+            for vendor in ("exa_instant", "keenable_pro", "seltz_companies"):
+                with self.subTest(vendor=vendor):
+                    config = RunnerConfig(dataset_path=dataset, output_dir=root / "runs", vendor_keys=(vendor,),
+                                          trial_count=1, research_mode="search_and_fetch", agent=AgentConfig())
+                    self.assertEqual(runner_plan(config)["vendors"], [vendor])
+
     def test_execute_writes_resumable_trial_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
