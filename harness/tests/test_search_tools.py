@@ -119,10 +119,11 @@ class SearchToolsTest(unittest.TestCase):
             "context", "exa_deep", "exa_instant", "firecrawl", "linkup_fast",
             "linkup_standard", "parallel_advanced", "parallel_basic",
             "parallel_fast", "parallel_turbo", "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish",
-            "perplexity",
+            "perplexity", "seltz_companies", "keenable_pro", "keenable_realtime",
         ):
             self.assertTrue(capabilities[key]["native_fetch"])
-        for key in ("brave", "seltz_companies", "serp", "keenable_pro", "keenable_realtime"):
+            self.assertFalse(capabilities[key]["custom_fetch"])
+        for key in ("brave", "serp"):
             self.assertFalse(capabilities[key]["native_fetch"])
             self.assertTrue(capabilities[key]["custom_fetch"])
         self.assertTrue(all(row["fetch_available"] for row in capabilities.values() if row["search"]))
@@ -347,6 +348,55 @@ class SearchToolsTest(unittest.TestCase):
                 self.assertNotIn(cap_field, options_of(request.call_args.kwargs["body"]))
                 self.assertEqual(len(result.page["text"]), 50_000)
                 self.assertFalse(result.page["truncated"])
+
+    def test_keenable_and_seltz_read_pages_through_their_own_fetch(self) -> None:
+        cases = {
+            "keenable_pro": ("KEENABLE_API_KEY", "https://api.keenable.ai/v1/fetch", {"urls": ["https://a.test"]},
+                             {"status": "ok", "results": [{"status": "ok", "url": "https://a.test/final",
+                                                           "title": "A", "content": "one", "truncated": False}]}),
+            "seltz_companies": ("SELTZ_API_KEY", "https://api.seltz.ai/v1/fetch", {"urls": ["https://a.test"], "tier": "pro"},
+                                {"results": [{"requested_url": "https://a.test", "status": "ok",
+                                              "final_url": "https://a.test/final", "markdown": "one"}]}),
+        }
+        for vendor, (env_key, endpoint, body, response) in cases.items():
+            with self.subTest(vendor=vendor):
+                vendor_call = VendorCall(status="ok", latency_ms=1, raw_request={}, raw_response=response,
+                                         error=None, attempts=[], cost_usd=None)
+                with (
+                    patch.dict(os.environ, {env_key: "test-key"}),
+                    patch("harness.search_tools._assert_public_url"),
+                    patch("harness.search_tools.fetch_page") as our_reader,
+                    patch("harness.tool_api.request", return_value=vendor_call) as request,
+                ):
+                    result = fetch(vendor, "https://a.test", objective="Find evidence")
+                our_reader.assert_not_called()
+                self.assertEqual(request.call_args.kwargs["url"], endpoint)
+                self.assertEqual(request.call_args.kwargs["body"], body)
+                self.assertEqual(result.status, "ok")
+                self.assertEqual(result.page["text"], "one")
+                self.assertEqual(result.page["final_url"], "https://a.test/final")
+                self.assertEqual(result.cost_usd, VENDORS[vendor].fetch_unit_cost_usd)
+
+    def test_a_failed_page_inside_a_200_is_the_vendors_fetch_error(self) -> None:
+        cases = {
+            "keenable_pro": {"status": "failed", "results": [{"url": "https://a.test", "status": "failed",
+                                                              "error": {"code": "target_blocked"}}]},
+            "seltz_companies": {"results": [{"requested_url": "https://a.test", "status": "error",
+                                             "error": {"code": "url_not_accessible"}}]},
+        }
+        for vendor, response in cases.items():
+            with self.subTest(vendor=vendor):
+                vendor_call = VendorCall(status="ok", latency_ms=1, raw_request={}, raw_response=response,
+                                         error=None, attempts=[], cost_usd=None)
+                with (
+                    patch.dict(os.environ, {"KEENABLE_API_KEY": "k", "SELTZ_API_KEY": "k"}),
+                    patch("harness.search_tools._assert_public_url"),
+                    patch("harness.tool_api.request", return_value=vendor_call),
+                ):
+                    result = fetch(vendor, "https://a.test", objective="Find evidence")
+                self.assertEqual(result.status, "error")
+                self.assertIn(response["results"][0]["error"]["code"], result.error)
+                self.assertEqual(result.cost_usd, 0.0)
 
     def test_search_snippets_are_not_cut(self) -> None:
         payload = {"results": [{"url": "https://a.test", "title": "A", "snippet": "y" * 9_000}]}
