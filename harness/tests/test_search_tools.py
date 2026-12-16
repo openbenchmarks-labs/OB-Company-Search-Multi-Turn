@@ -107,7 +107,7 @@ class SearchToolsTest(unittest.TestCase):
                 "linkup_standard", "parallel_advanced", "parallel_basic",
                 "parallel_fast", "parallel_turbo", "seltz_companies", "serp",
                 "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish", "perplexity",
-                "keenable_pro", "keenable_realtime",
+                "keenable_pro", "keenable_realtime", "openai_web_search",
             },
         )
         capabilities = {row["vendor"]: row for row in capability_inventory()}
@@ -121,6 +121,8 @@ class SearchToolsTest(unittest.TestCase):
         for key in ("brave", "serp"):
             self.assertFalse(capabilities[key]["native_fetch"] or capabilities[key]["fetch_available"])
         self.assertFalse(capabilities["no_search"]["search"] or capabilities["no_search"]["fetch_available"])
+        self.assertTrue(VENDORS["openai_web_search"].native_search and VENDORS["openai_web_search"].search_only)
+        self.assertFalse(capabilities["openai_web_search"]["fetch_available"])
 
     def test_every_vendor_response_shape_produces_ranked_hits(self) -> None:
         fixtures = {
@@ -149,7 +151,7 @@ class SearchToolsTest(unittest.TestCase):
         fixtures["nimble_lite"] = {"results": [{"url": "https://a.test", "title": "A", "description": "one"}]}
         fixtures["nimble_standard"] = fixtures["nimble_lite"]
         fixtures["keenable_realtime"] = fixtures["keenable_pro"]
-        self.assertEqual(set(fixtures), {key for key, spec in VENDORS.items() if spec.web_search})
+        self.assertEqual(set(fixtures), {key for key, spec in VENDORS.items() if spec.web_search and not spec.native_search})
         for vendor, payload in fixtures.items():
             with self.subTest(vendor=vendor):
                 self.assertEqual(parse_hits(vendor, payload, 10)[0]["url"], "https://a.test")

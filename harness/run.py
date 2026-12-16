@@ -11,9 +11,10 @@ from dotenv import load_dotenv
 
 from .agent import MODEL_LIST_PRICES, AgentConfig
 from .latency import unmarked_trials, write_report
+from . import model_client
 from .model_client import build_openai_client
 from .runner import RESEARCH_MODES, RunnerConfig, execute, runner_plan
-from .search_tools import DEFAULT_VENDOR_KEYS, validate_vendor_keys
+from .search_tools import DEFAULT_VENDOR_KEYS, VENDORS, validate_vendor_keys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,6 +104,11 @@ def main() -> int:
         load_dotenv(ROOT / ".env")
 
     vendors = _csv(args.vendors)
+    native = [key for key in vendors if key in VENDORS and VENDORS[key].native_search]
+    if native and args.latency:
+        parser.error(f"{', '.join(native)} search inside the model call: no per-search latency to measure")
+    if native and model_client.provider() != "openai":
+        parser.error(f"{', '.join(native)} need the OpenAI API: set OPENAI_API_KEY and no AZURE_OPENAI_* variables")
     agent = AgentConfig(
         model=args.model,
         reasoning_effort=args.reasoning_effort,
