@@ -14,4 +14,6 @@ Parallel's search takes a research objective alongside keyword queries, so its a
 
 `none.yaml` is the baseline: the same agent and model with no search and no fetch (`web_search: false`), run beside the tools so the board shows how much each one adds.
 
+`openai.yaml` is the second baseline: the same model with OpenAI's hosted `web_search` tool instead of a search API (`native_search: true`). The agent's prompt and answer schema are unchanged; the whole question runs in one Responses call capped at the search budget (`max_tool_calls`), so there is no per-turn limit and no per-search latency. It needs the OpenAI API itself: set `OPENAI_API_KEY` and no `AZURE_OPENAI_*` variables.
+
 To add or update a tool: edit `tools/<tool>.yaml`, run the offline tests, and open a pull request. A new search API also needs an adapter in `harness/adapters/`.

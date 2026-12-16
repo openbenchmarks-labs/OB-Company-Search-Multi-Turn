@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urldefrag
 
 from .search_tools import VENDORS, fetch, objective_search, search
-from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall, connect_ms
+from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall, connect_ms, hit
 
 
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -19,9 +19,12 @@ DEFAULT_REASONING_EFFORT = "medium"
 REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
 # Standard list prices per million tokens: input, cached input, cache write (30-minute lifetime), output.
 # gpt-6.1-sol: openai.com/index/introducing-gpt-6-2-astra-sol and the prompt-caching guide (cache write 1.25x input).
+# gpt-6.3-astra: developers.openai.com/api/docs/models/gpt-6.3-astra and /api/docs/pricing (Standard, up to 272K
+# input tokens; checked 2026-12-16).
 MODEL_LIST_PRICES: dict[str, tuple[float, float, float, float]] = {
     "gpt-5.6-sol": (5.0, 0.5, 6.25, 30.0),
     "gpt-6.1-sol": (2.0, 0.10, 2.50, 10.0),
+    "gpt-6.3-astra": (8.0, 0.40, 10.0, 40.0),
 }
 PROTOCOL_VERSION = "company-research-agent-v3"
 OUTPUT_SCHEMA_VERSION = "company-set-v1"
@@ -47,6 +50,9 @@ Prefer precision over padding. Return each company once under its canonical
 public name, include its canonical domain when known, list any URLs you know
 support it, and briefly state the evidence. An empty company list is valid
 when you do not know."""
+
+# openai_web_search (tools/openai.yaml): $10 per 1,000 web_search calls, developers.openai.com/api/docs/pricing.
+NATIVE_USD_PER_SEARCH = 10 / 1000
 
 WEB_SEARCH_TOOL = {
     "type": "function",
@@ -232,6 +238,7 @@ class AgentResult:
     # Objective-search calls where the agent left `objective` empty and the harness sent the query / question.
     objective_fallbacks: list[dict[str, Any]] = field(default_factory=list)
     stop_reason: str | None = None
+    notes: list[str] = field(default_factory=list)
 
     def raw_model_payload(self) -> dict[str, Any]:
         return {
@@ -431,6 +438,8 @@ def run_agent(
     """Execute one paid agent trial. Callers own all authorization safeguards."""
     config.validate()
     spec = VENDORS[vendor_key]
+    if spec.native_search:
+        return _run_native(question, vendor_key=vendor_key, client=client, config=config)
     allow_fetch = spec.web_search and spec.native_fetch and config.max_fetches > 0
     uses_objective = objective_search(vendor_key)
     search_tool = OBJECTIVE_SEARCH_TOOL if uses_objective else WEB_SEARCH_TOOL
@@ -606,6 +615,83 @@ def run_agent(
     return result
 
 
+def _run_native(question: str, *, vendor_key: str, client: Any, config: AgentConfig) -> AgentResult:
+    """openai_web_search: the vendor agent's prompt and answer schema in one Responses call with OpenAI's hosted
+    web_search, capped at the run's search budget (max_tool_calls). OpenAI runs the searches inside the call, so there
+    is no per-turn limit and no per-search latency. Each search is recorded as a search trace priced at
+    NATIVE_USD_PER_SEARCH. open_page and find_in_page actions count toward max_tool_calls but are not billed as
+    searches: they are kept in notes. The output ceiling is the vendor agent's whole budget (max_turns x
+    max_output_tokens)."""
+    result = AgentResult(question, vendor_key, "", "error", None, 0)
+    request: dict[str, Any] = {
+        "model": config.model,
+        "reasoning": {"effort": config.reasoning_effort},
+        "input": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": f"Budget: {config.max_searches} web searches."},
+            {"role": "user", "content": question},
+        ],
+        "tools": [{"type": "web_search"}],
+        "max_tool_calls": config.max_searches,
+        "parallel_tool_calls": False,  # with parallel calls the model can go past max_tool_calls
+        "include": ["web_search_call.action.sources"],
+        "max_output_tokens": config.max_turns * config.max_output_tokens,
+        "store": False,
+        "text": {"format": {"type": "json_schema", "name": "company_set", "strict": True, "schema": COMPANY_SET_SCHEMA}},
+    }
+    connect_before = connect_ms()
+    started = time.perf_counter()
+    try:
+        turn_sent_at = time.time()
+        try:
+            raw = client.responses.with_raw_response.create(**request)
+            response = raw.parse()
+        except Exception as exc:  # noqa: BLE001 - our side, never the tool's miss
+            raise ModelCallError(f"{type(exc).__name__}: {exc}") from exc
+        result.model_turn_wall_ms.append(round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before)))
+        result.model_turn_ms.append(round(raw.elapsed.total_seconds() * 1000))
+        result.model_turn_at.append(turn_sent_at)
+        payload = _response_dict(response)
+        result.model_responses.append(payload)
+        usage = _usage(response)
+        _add_usage(result.model_usage, payload.get("model"), usage)
+        result.input_tokens, result.cached_input_tokens, result.cache_write_input_tokens, result.output_tokens = usage
+        for item in payload.get("output") or []:
+            if item.get("type") != "web_search_call":
+                continue
+            action = item.get("action") or {}
+            kind = action.get("type") or "search"
+            if kind != "search":
+                result.notes.append(f"native {kind}: {action.get('url') or action.get('pattern') or ''}".strip())
+                continue
+            ok = item.get("status") in (None, "completed")
+            query = str(action.get("query") or "")
+            hits = [hit(source.get("url"), source.get("title"), "") for source in action.get("sources") or []
+                    if str(source.get("url") or "").startswith("http")]
+            call = VendorCall("ok" if ok else "error", 0, {"query": query}, action,
+                              None if ok else f"web_search_call {item.get('status')}", [], NATIVE_USD_PER_SEARCH, hits)
+            result.searches.append(SearchTrace(1, len(result.searches) + 1, str(item.get("id") or ""), query, call))
+        if len(result.searches) > config.max_searches:
+            result.notes.append(f"over budget: {len(result.searches)} searches, budget {config.max_searches}")
+        result.final_response = _final_answer(payload)
+        if not result.final_response:
+            raise RuntimeError(f"model returned no structured output (status {payload.get('status')})")
+        if not any(trace.call.status == "ok" for trace in result.searches):
+            raise RuntimeError("model returned without a successful web search")
+        result.status = "ok"
+    except Exception as exc:  # noqa: BLE001
+        result.status = "error"
+        result.error = f"{type(exc).__name__}: {exc}"
+    model_retry_ms = sum(wall - ms for wall, ms in zip(result.model_turn_wall_ms, result.model_turn_ms, strict=True))
+    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before) - model_retry_ms)
+    try:
+        result.model_cost_usd = _model_cost(config, result.model_usage)
+    except ValueError as exc:
+        result.status = "error"
+        result.error = f"{type(exc).__name__}: {exc}"
+    return result
+
+
 def result_manifest(result: AgentResult) -> dict[str, Any]:
     """Serializable local representation useful for tests and offline replay."""
     return {
@@ -634,4 +720,5 @@ def result_manifest(result: AgentResult) -> dict[str, Any]:
         "model_cost_usd": result.model_cost_usd,
         "objective_fallbacks": result.objective_fallbacks,
         "stop_reason": result.stop_reason,
+        **({"notes": result.notes} if result.notes else {}),
     }
