@@ -28,15 +28,23 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
     return hits
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def _text_options(max_chars: int | None) -> dict[str, Any]:
+    """No maxCharacters unless a cap is given, so Exa returns the whole page."""
+    options: dict[str, Any] = {"includeHtmlTags": False}
+    if max_chars is not None:
+        options["maxCharacters"] = max_chars
+    return options
+
+
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="POST", url="https://api.exa.ai/contents",
         headers={"x-api-key": os.environ["EXA_API_KEY"], "Content-Type": "application/json"},
-        body={"urls": [url], "text": {"maxCharacters": max_chars, "includeHtmlTags": False}},
+        body={"urls": [url], "text": _text_options(max_chars)},
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     payload = payload if isinstance(payload, dict) else {}
     item = (payload.get("results") or [{}])[0]
     return page(spec, url, item.get("text") or "", item.get("url") or url, item.get("title") or "", max_chars)

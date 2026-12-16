@@ -26,7 +26,7 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
     ]
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="POST", url="https://api.firecrawl.dev/v2/scrape",
         headers={"Authorization": f"Bearer {os.environ['FIRECRAWL_API_KEY']}", "Content-Type": "application/json"},
@@ -34,7 +34,7 @@ def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorC
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     payload = payload if isinstance(payload, dict) else {}
     item = payload.get("data") or {}
     metadata = item.get("metadata") or {}

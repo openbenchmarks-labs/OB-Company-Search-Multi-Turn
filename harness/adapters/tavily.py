@@ -28,7 +28,7 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
     ]
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="POST", url="https://api.tavily.com/extract",
         headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}", "Content-Type": "application/json"},
@@ -36,7 +36,7 @@ def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorC
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     payload = payload if isinstance(payload, dict) else {}
     item = (payload.get("results") or [{}])[0]
     return page(spec, url, item.get("raw_content") or item.get("content") or "", item.get("url") or url, "", max_chars)

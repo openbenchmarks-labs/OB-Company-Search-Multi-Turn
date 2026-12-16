@@ -32,7 +32,7 @@ def parse_knowledge(payload: dict[str, Any], max_results: int) -> list[dict[str,
     return [
         {
             "title": str(item.get("title") or ""),
-            "answer": str(item.get("description") or "")[:4000],
+            "answer": str(item.get("description") or ""),
             "as_of": item.get("as_of"),
             "providers": [str(a.get("name") or "") for a in item.get("attribution") or [] if isinstance(a, dict)],
         }
@@ -41,7 +41,7 @@ def parse_knowledge(payload: dict[str, Any], max_results: int) -> list[dict[str,
     ][:max_results]
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="POST", url="https://ydc-index.io/v1/contents",
         headers={"X-API-Key": os.environ["YOU_API_KEY"], "Content-Type": "application/json"},
@@ -49,7 +49,7 @@ def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorC
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     item = (payload if isinstance(payload, list) else [{}])[0]
     text = item.get("markdown") or item.get("html") or ""
     return page(spec, url, text, item.get("url") or url, item.get("title") or "", max_chars)

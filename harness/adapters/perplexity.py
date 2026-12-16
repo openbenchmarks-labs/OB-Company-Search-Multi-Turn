@@ -29,14 +29,14 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
     ]
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="POST", url="https://api.perplexity.ai/v1/context", headers=_headers(),
         body={"urls": [url], "formats": ["markdown"]},
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     payload = payload if isinstance(payload, dict) else {}
     item = (payload.get("results") or [{}])[0]
     status = (item.get("status") or {}).get("type")

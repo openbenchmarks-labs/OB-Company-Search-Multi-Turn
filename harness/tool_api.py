@@ -1,8 +1,7 @@
 """Shared pieces every search tool adapter uses.
 
 There is deliberately no generic HTTP fallback here. A tool without a
-documented native fetch endpoint exposes search only, or uses the reviewed
-custom fetch in custom_fetch.py when its setup says so.
+documented native fetch endpoint exposes search only.
 """
 
 from __future__ import annotations
@@ -101,8 +100,8 @@ class VendorSpec:
     fetch_kind: str | None
     request_config: dict[str, Any]
     fetch_unit_cost_usd: float | None = None
-    custom_fetch: bool = False
     web_search: bool = True
+    search_only: bool = False  # never run in search+fetch
 
     def public_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -145,13 +144,6 @@ class OurSideError(StopTool):
     reason = "our side failed"
 
 
-class ReaderBlocked(RuntimeError):
-    """A page read failed. Unlike a StopTool it ends only this trial: unscored, and a resumed run asks
-    the question again."""
-
-    reason = "page read failed"
-
-
 def tool_config(tool: str) -> dict[str, Any]:
     return yaml.safe_load((TOOLS_DIR / f"{tool}.yaml").read_text(encoding="utf-8"))
 
@@ -173,8 +165,8 @@ def load_setups(tool: str) -> list[VendorSpec]:
             fetch_kind=setup.get("fetch_kind"),
             request_config=setup["request_config"],
             fetch_unit_cost_usd=pricing.get("fetch_usd"),
-            custom_fetch=setup.get("custom_fetch", False),
             web_search=setup.get("web_search", True),
+            search_only=setup.get("search_only", False),
         ))
     return specs
 
@@ -315,19 +307,27 @@ def hit(url: Any, title: Any, snippet: Any, metadata: dict[str, Any] | None = No
     return {
         "url": str(url or ""),
         "title": str(title or ""),
-        "snippet": str(snippet or "")[:4000],
+        "snippet": str(snippet or ""),
         "metadata": metadata or {},
     }
 
 
-def page(spec: VendorSpec, url: str, text: Any, final_url: Any, title: Any, max_chars: int) -> dict[str, Any]:
+def clip(text: str, max_chars: int | None) -> tuple[str, bool]:
+    """The text cut to max_chars, and whether it was cut. None leaves it whole: board runs send pages uncut."""
+    if max_chars is None or len(text) <= max_chars:
+        return text, False
+    return text[:max_chars], True
+
+
+def page(spec: VendorSpec, url: str, text: Any, final_url: Any, title: Any, max_chars: int | None) -> dict[str, Any]:
     if not str(text).strip():
         raise RuntimeError(f"{spec.key} native fetch returned no page content")
+    kept, truncated = clip(str(text), max_chars)
     return {
         "requested_url": url,
         "final_url": str(final_url),
         "title": str(title),
-        "text": str(text)[:max_chars],
-        "truncated": len(str(text)) > max_chars,
+        "text": kept,
+        "truncated": truncated,
         "fetch_provider": spec.fetch_kind,
     }

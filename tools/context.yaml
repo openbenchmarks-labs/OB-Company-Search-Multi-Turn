@@ -13,7 +13,7 @@ setups:
     fetch_endpoint: GET /v1/web/scrape/markdown
     fetch_kind: context_markdown
     request_config:
-      highlightsOptions: {enabled: true, maxCharacters: 4000}
+      highlightsOptions: {enabled: true}
     pricing:
       search_usd: 0.006
       fetch_usd: 0.003

@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urldefrag
 
 from .search_tools import VENDORS, fetch, objective_search, search
-from .tool_api import ModelCallError, ReaderBlocked, StopTool, VendorAccountError, VendorCall, connect_ms
+from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall, connect_ms
 
 
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -232,8 +232,6 @@ class AgentResult:
     # Objective-search calls where the agent left `objective` empty and the harness sent the query / question.
     objective_fallbacks: list[dict[str, Any]] = field(default_factory=list)
     stop_reason: str | None = None
-    # Set when a page read failed: the answer is unscored and asked again on resume.
-    our_failure: str | None = None
 
     def raw_model_payload(self) -> dict[str, Any]:
         return {
@@ -433,7 +431,7 @@ def run_agent(
     """Execute one paid agent trial. Callers own all authorization safeguards."""
     config.validate()
     spec = VENDORS[vendor_key]
-    allow_fetch = spec.web_search and (spec.native_fetch or spec.custom_fetch) and config.max_fetches > 0
+    allow_fetch = spec.web_search and spec.native_fetch and config.max_fetches > 0
     uses_objective = objective_search(vendor_key)
     search_tool = OBJECTIVE_SEARCH_TOOL if uses_objective else WEB_SEARCH_TOOL
     fetch_tool = OBJECTIVE_FETCH_TOOL if uses_objective else WEB_FETCH_TOOL
@@ -583,8 +581,6 @@ def run_agent(
                     result.fetches.append(FetchTrace(turn_index, len(result.fetches) + 1, call_id, url, vendor_call))
                     if vendor_call.account_error():
                         raise VendorAccountError(f"{vendor_key} fetch: {vendor_call.error}")
-                    if VENDORS[vendor_key].custom_fetch and str(vendor_call.error or "").startswith("PageBlocked:"):
-                        raise ReaderBlocked(vendor_call.error)
                     conversation.append(_tool_output(call, {"page": vendor_call.page, "error": vendor_call.error}))
                 else:
                     conversation.append(_tool_output(call, {"error": f"unknown tool {name}"}))
@@ -594,7 +590,6 @@ def run_agent(
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
         result.stop_reason = exc.reason if isinstance(exc, StopTool) else None
-        result.our_failure = exc.reason if isinstance(exc, ReaderBlocked) else None
     # Retries are ours, not the answer's: the model's failed tries and backoff, and a vendor call's failed attempts and
     # the pauses between them, leave the item's time as they leave each turn's and each call's.
     model_retry_ms = sum(wall - ms for wall, ms in zip(result.model_turn_wall_ms, result.model_turn_ms, strict=True))
@@ -639,5 +634,4 @@ def result_manifest(result: AgentResult) -> dict[str, Any]:
         "model_cost_usd": result.model_cost_usd,
         "objective_fallbacks": result.objective_fallbacks,
         "stop_reason": result.stop_reason,
-        "our_failure": result.our_failure,
     }

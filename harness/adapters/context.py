@@ -29,7 +29,7 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
     return hits
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="GET", url="https://api.context.dev/v1/web/scrape/markdown",
         headers={"Authorization": f"Bearer {os.environ['CONTEXT_API_KEY']}"},
@@ -37,7 +37,7 @@ def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorC
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     payload = payload if isinstance(payload, dict) else {}
     if payload.get("success") is not True:
         raise RuntimeError("context native fetch failed")

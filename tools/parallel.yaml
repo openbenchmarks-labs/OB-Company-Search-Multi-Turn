@@ -10,6 +10,7 @@ setups:
     native_fetch: true
     fetch_endpoint: POST /v1/extract
     fetch_kind: parallel_extract
+    search_only: true
     request_config: {mode: advanced, site_operator_policy: source_policy}
     pricing:
       search_usd: 0.005
@@ -23,6 +24,7 @@ setups:
     native_fetch: true
     fetch_endpoint: POST /v1/extract
     fetch_kind: parallel_extract
+    search_only: true
     request_config: {mode: basic, site_operator_policy: source_policy}
     pricing:
       search_usd: 0.005
@@ -36,6 +38,7 @@ setups:
     native_fetch: true
     fetch_endpoint: POST /v1/extract
     fetch_kind: parallel_extract
+    search_only: true
     request_config: {mode: fast, site_operator_policy: source_policy}
     pricing:
       search_usd: 0.001
@@ -49,6 +52,7 @@ setups:
     native_fetch: true
     fetch_endpoint: POST /v1/extract
     fetch_kind: parallel_extract
+    search_only: true
     request_config: {mode: turbo, site_operator_policy: source_policy}
     pricing:
       search_usd: 0.001

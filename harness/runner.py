@@ -21,6 +21,7 @@ from .dataset import load_artifact
 from .model_client import required_model_env
 from .search_tools import (
     VENDORS,
+    assert_mode_allowed,
     capability_inventory,
     required_env,
     search,
@@ -28,8 +29,6 @@ from .search_tools import (
 )
 
 RESEARCH_MODES = ("search_and_fetch", "search_only")
-# A trial whose page read failed is asked again on resume, up to this many tries in all.
-OUR_FAILURE_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -56,6 +55,7 @@ class RunnerConfig:
         if len(self.vendor_keys) != len(set(self.vendor_keys)):
             raise ValueError("vendor keys must be unique")
         validate_vendor_keys(self.vendor_keys)
+        assert_mode_allowed(self.vendor_keys, self.research_mode)
         if self.trial_count <= 0:
             raise ValueError("trial_count must be positive")
         if self.vendor_concurrency <= 0 or self.trial_concurrency <= 0:
@@ -173,21 +173,9 @@ def _completed_trials(
                 if (artifact["dataset"] != receipt or saved_agent != agent or protocol != PROTOCOL_VERSION
                         or bool(artifact.get("latency")) != config.latency):
                     raise ValueError(f"trial {path} used different run inputs; use a new --out-dir")
-                if result.get("our_failure"):
-                    # Asked again on resume until OUR_FAILURE_ATTEMPTS tries were blocked; then left unscored.
-                    if int(artifact.get("our_failure_attempts") or 1) >= OUR_FAILURE_ATTEMPTS:
-                        complete.add(path)
-                elif not result.get("stop_reason") and (status == "ok" or (status == "error" and not config.retry_errors)):
+                if not result.get("stop_reason") and (status == "ok" or (status == "error" and not config.retry_errors)):
                     complete.add(path)
     return complete
-
-
-def _blocked_attempts(path: Path) -> int:
-    """How many earlier tries of this trial ended with a page read failed."""
-    if not path.is_file():
-        return 0
-    artifact = json.loads(path.read_text())
-    return int(artifact.get("our_failure_attempts") or (1 if artifact["result"].get("our_failure") else 0))
 
 
 def _reprice_saved(path: Path, agent: AgentConfig) -> None:
@@ -222,7 +210,6 @@ def _run_trial(
     if path in complete:
         _reprice_saved(path, config.agent)
         return {"status": "skipped", "path": str(path)}
-    blocked_before = _blocked_attempts(path)
     result = run_agent(
         case["question"], vendor_key=vendor_key, client=client, config=config.agent
     )
@@ -254,8 +241,6 @@ def _run_trial(
         "result": result_manifest(result),
         "parsed_companies": parsed,
         "parse_error": parse_error,
-        # Earlier tries of this trial that ended with a page read failed, plus this one if it did.
-        "our_failure_attempts": blocked_before + (1 if result.our_failure else 0),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".json.tmp")

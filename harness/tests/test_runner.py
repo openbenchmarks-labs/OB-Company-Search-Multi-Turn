@@ -73,6 +73,23 @@ class RunnerTest(unittest.TestCase):
             self.assertIn("local JSON only", plan["writes"])
             self.assertFalse((root / "runs").exists())
 
+    def test_search_only_setups_are_refused_in_search_and_fetch(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = root / "dataset.json"
+            _dataset(dataset)
+            for vendor in ("brave", "serp", "parallel_advanced", "parallel_fast"):
+                with self.subTest(vendor=vendor):
+                    config = RunnerConfig(dataset_path=dataset, output_dir=root / "runs", vendor_keys=(vendor, "exa_instant"),
+                                          trial_count=1, research_mode="search_and_fetch", agent=AgentConfig())
+                    with self.assertRaisesRegex(ValueError, f"{vendor} run in search-only mode only"):
+                        runner_plan(config)
+            for vendor in ("exa_instant", "keenable_pro", "seltz_companies"):
+                with self.subTest(vendor=vendor):
+                    config = RunnerConfig(dataset_path=dataset, output_dir=root / "runs", vendor_keys=(vendor,),
+                                          trial_count=1, research_mode="search_and_fetch", agent=AgentConfig())
+                    self.assertEqual(runner_plan(config)["vendors"], [vendor])
+
     def test_execute_writes_resumable_trial_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -198,58 +215,6 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual((first["vendors"][0]["complete"], second["vendors"][0]["complete"]), (False, True))
         self.assertEqual(statuses, ["ok", "ok"])
 
-
-class BlockedReadTest(unittest.TestCase):
-    """A page read failed ends the trial; a resume asks it again, three tries at most."""
-
-    def _fetch_then_answer(self) -> FakeClient:
-        return FakeClient([
-            FakeResponse({}, [{"type": "function_call", "name": "web_search", "call_id": "s1",
-                               "arguments": json.dumps({"query": "x"})}]),
-            FakeResponse({}, [{"type": "function_call", "name": "web_fetch", "call_id": "f1",
-                               "arguments": json.dumps({"url": "https://a.test/page"})}]),
-            FakeResponse({"companies": []}),
-        ])
-
-    def test_a_page_read_failed_on_our_side_ends_the_trial(self) -> None:
-        hit = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[{"url": "https://a.test/page"}])
-        refused = VendorCall("error", 0, {}, None, "PageBlocked: page read failed (HTTP 403): x", [], 0.0)
-        missing = VendorCall("error", 0, {}, None, "RuntimeError: browser fetch returned HTTP 404", [], 0.0)
-        cases = {  # setup, read result, status, our_failure
-            "blocked status": ("brave", refused, "error", "page read failed"),
-            "page missing": ("brave", missing, "ok", None),
-            "vendor fetch, same error": ("exa_instant", refused, "ok", None),
-        }
-        for case, (vendor_key, read, status, our_failure) in cases.items():
-            with self.subTest(case=case):
-                with patch("harness.agent.search", return_value=hit), patch("harness.agent.fetch", return_value=read):
-                    result = run_agent("Find companies", vendor_key=vendor_key, client=self._fetch_then_answer(),
-                                       config=AgentConfig())
-                self.assertEqual((result.status, result.our_failure, result.stop_reason), (status, our_failure, None))
-
-    def test_a_resume_asks_the_trial_again_up_to_three_tries(self) -> None:
-        refused = AgentResult("q", "brave", None, "error", "ReaderBlocked: x", 10, our_failure="page read failed")
-        answered = AgentResult("q", "brave", json.dumps({"companies": []}), "ok", None, 10)
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            config = replace(_two_question_config(root, ("brave",)), dataset_path=root / "one.json")
-            _dataset(config.dataset_path, case_count=1)
-            attempts = []
-            for run in range(4):
-                with patch("harness.runner.run_agent", return_value=refused) as agent:
-                    execute(config, object())
-                path = next((root / "runs").rglob("trial-*.json"))
-                attempts.append((agent.call_count, json.loads(path.read_text())["our_failure_attempts"]))
-            self.assertEqual(attempts, [(1, 1), (1, 2), (1, 3), (0, 3)])
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            config = replace(_two_question_config(root, ("brave",)), dataset_path=root / "one.json")
-            _dataset(config.dataset_path, case_count=1)
-            for result in (refused, answered, refused):
-                with patch("harness.runner.run_agent", return_value=result):
-                    execute(config, object())
-            artifact = json.loads(next((root / "runs").rglob("trial-*.json")).read_text())
-            self.assertEqual((artifact["result"]["status"], artifact["our_failure_attempts"]), ("ok", 1))
 
 
 def _two_question_config(root: Path, vendors: tuple[str, ...]) -> RunnerConfig:
