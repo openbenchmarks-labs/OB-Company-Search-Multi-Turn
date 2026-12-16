@@ -19,9 +19,12 @@ DEFAULT_REASONING_EFFORT = "medium"
 REASONING_EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
 # Standard list prices per million tokens: input, cached input, cache write (30-minute lifetime), output.
 # gpt-6.1-sol: openai.com/index/introducing-gpt-6-2-astra-sol and the prompt-caching guide (cache write 1.25x input).
+# gpt-6.3-astra: developers.openai.com/api/docs/models/gpt-6.3-astra and /api/docs/pricing (Standard, up to 272K
+# input tokens; checked 2026-12-16).
 MODEL_LIST_PRICES: dict[str, tuple[float, float, float, float]] = {
     "gpt-5.6-sol": (5.0, 0.5, 6.25, 30.0),
     "gpt-6.1-sol": (2.0, 0.10, 2.50, 10.0),
+    "gpt-6.3-astra": (8.0, 0.40, 10.0, 40.0),
 }
 PROTOCOL_VERSION = "company-research-agent-v3"
 OUTPUT_SCHEMA_VERSION = "company-set-v1"
