@@ -31,6 +31,8 @@ LOCAL_ERRNOS = frozenset({errno.EMFILE, errno.ENFILE, errno.EADDRNOTAVAIL})
 # The key is refused or the account is out of credit (Tavily: 432 plan limit, 433 pay-as-you-go limit):
 # every later call to the tool fails the same way.
 ACCOUNT_STATUS = {401, 402, 432, 433}
+# Some tools report an empty balance with HTTP 429 and a code in the body (Linkup: INSUFFICIENT_FUNDS_CREDITS).
+ACCOUNT_CODES = {"INSUFFICIENT_FUNDS_CREDITS"}
 _SITE_INCLUDE_RE = re.compile(r"(?<![-\w])site:([^\s]+)", re.I)
 
 _SESSIONS: dict[str, requests.Session] = {}
@@ -124,7 +126,12 @@ class VendorCall:
     knowledge: list[dict[str, Any]] | None = None
 
     def account_error(self) -> bool:
-        return bool(self.attempts) and self.attempts[-1].get("status_code") in ACCOUNT_STATUS
+        if not self.attempts:
+            return False
+        if self.attempts[-1].get("status_code") in ACCOUNT_STATUS:
+            return True
+        error = self.raw_response.get("error") if isinstance(self.raw_response, dict) else None
+        return isinstance(error, dict) and error.get("code") in ACCOUNT_CODES
 
 
 class StopTool(RuntimeError):
