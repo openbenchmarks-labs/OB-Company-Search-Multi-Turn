@@ -385,6 +385,15 @@ class SearchToolsTest(unittest.TestCase):
                 self.assertIn(response["results"][0]["error"]["code"], result.error)
                 self.assertEqual(result.cost_usd, 0.0)
 
+    def test_linkup_out_of_credit_429_is_an_account_error(self) -> None:
+        empty = {"error": {"code": "INSUFFICIENT_FUNDS_CREDITS", "details": [], "message": "no credits"}}
+        call = VendorCall(status="error", latency_ms=1, raw_request={}, raw_response=empty, error="HTTP 429",
+                          attempts=[{"attempt": 4, "status_code": 429}], cost_usd=None)
+        self.assertTrue(call.account_error())
+        limited = VendorCall(status="error", latency_ms=1, raw_request={}, raw_response={"error": {"code": "RATE_LIMIT_EXCEEDED"}},
+                             error="HTTP 429", attempts=[{"attempt": 4, "status_code": 429}], cost_usd=None)
+        self.assertFalse(limited.account_error())
+
     def test_search_snippets_are_not_cut(self) -> None:
         payload = {"results": [{"url": "https://a.test", "title": "A", "snippet": "y" * 9_000}]}
         self.assertEqual(len(parse_hits("keenable_pro", payload, 10)[0]["snippet"]), 9_000)
