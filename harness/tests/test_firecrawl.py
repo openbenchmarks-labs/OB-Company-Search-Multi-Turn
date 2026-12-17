@@ -41,6 +41,14 @@ class FirecrawlContracts(unittest.TestCase):
         self.assertEqual(len(seen[0]["hits"]), 10)
         self.assertEqual(seen[0]["knowledge"][0]["summary"], "https://acme.com | HQ: Lehi, UT")
 
+    def test_call_priced_from_credits_used(self):
+        for credits, cost in ((7, 0.0266), (2, 0.0076), (0, 0.0), (None, 0.0076)):
+            payload = {**PAYLOAD, "creditsUsed": credits} if credits is not None else {"data": PAYLOAD["data"]}
+            reply = tool_api.VendorCall("ok", 1, {}, payload, None, [{"attempt": 1, "status_code": 200}], None)
+            with self.subTest(credits=credits), patch.dict(os.environ, {"FIRECRAWL_API_KEY": "test-key"}), \
+                    patch.object(tool_api, "request", return_value=reply):
+                self.assertAlmostEqual(search_tools.search("firecrawl", "Acme?", max_results=10).cost_usd, cost)
+
     def test_no_enrichment_rows_means_no_knowledge(self):
         from harness.adapters import firecrawl
         self.assertEqual(firecrawl.parse_knowledge({"data": {"web": []}}, 10), [])

@@ -8,6 +8,10 @@ from typing import Any
 from .. import tool_api
 from ..tool_api import VendorCall, VendorSpec, hit, page
 
+# One credit at the Hobby plan rate (tools/firecrawl.yaml). A search reports the credits it used (creditsUsed): 2 for
+# plain results, 7 when enrichment adds additionalResults, 0 for some; the call is priced from that number.
+CREDIT_USD = 0.0038
+
 
 def search(spec: VendorSpec, query: str, max_results: int) -> VendorCall:
     return tool_api.request(
@@ -48,6 +52,14 @@ def parse_knowledge(payload: dict[str, Any], max_results: int) -> list[dict[str,
             **({"vertical": inner["vertical"]} if inner.get("vertical") else {}),
         })
     return output[:max_results]
+
+
+def actual_cost(call: VendorCall, default: float | None) -> float | None:
+    payload = call.raw_response if isinstance(call.raw_response, dict) else {}
+    credits = payload.get("creditsUsed")
+    if call.status != "ok" or isinstance(credits, bool) or not isinstance(credits, (int, float)) or credits < 0:
+        return default
+    return round(credits * CREDIT_USD, 6)
 
 
 def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
