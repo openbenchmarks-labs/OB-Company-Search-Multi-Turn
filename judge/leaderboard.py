@@ -12,6 +12,7 @@ from typing import Any, Iterable
 from urllib.parse import urlparse
 
 from harness.dataset import normalize_company_name
+from harness.search_tools import assert_mode_allowed
 
 
 QUALITY_METRICS = ("precision", "recall", "f1", "exact_set_accuracy")
@@ -177,6 +178,23 @@ def build_leaderboard(
     if len(receipts) != 1 or not all(next(iter(receipts), (None, None))):
         raise ValueError("all artifacts must carry one identical dataset slug and content hash")
     dataset_slug, dataset_sha256 = next(iter(receipts))
+    protocols = {artifact["result"]["raw_model_response"].get("protocol_version") for artifact in artifact_list}
+    if len(protocols) != 1:
+        raise ValueError(f"artifacts were made with different agent protocols: {sorted(map(str, protocols))}")
+    settings: dict[str, set[str]] = defaultdict(set)
+    for artifact in artifact_list:
+        agent = {k: v for k, v in (artifact.get("agent_config") or {}).items() if not k.endswith("_usd_per_million")}
+        settings[artifact["research_mode"]].add(json.dumps(agent, sort_keys=True))
+    mixed = sorted(mode for mode, values in settings.items() if len(values) != 1)
+    if mixed:
+        raise ValueError(f"setups in {', '.join(mixed)} ran with different agent settings (model, budgets or effort)")
+    assert_mode_allowed({a["vendor_key"] for a in artifact_list if a["research_mode"] == "search_and_fetch"},
+                        "search_and_fetch")
+    # Pages read by our own page reader, removed in favour of each tool's own fetch, never reach a board.
+    reader = sorted({a["vendor_key"] for a in artifact_list
+                     if a["research_mode"] == "search_and_fetch" and a.get("vendor", {}).get("custom_fetch")})
+    if reader:
+        raise ValueError(f"{', '.join(reader)} search+fetch trials read pages with our old page reader; run them again")
     scored = [score_artifact(artifact) for artifact in artifact_list]
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in scored:
@@ -187,6 +205,7 @@ def build_leaderboard(
     stopped = sorted({f"{row['research_mode']}/{row['vendor_key']}" for row in scored if row["stop_reason"]})
     if stopped:
         raise ValueError(f"{', '.join(stopped)} stopped early (tool account or model failure); resume the run first")
+
 
     boards: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for (mode, vendor_key), rows in grouped.items():

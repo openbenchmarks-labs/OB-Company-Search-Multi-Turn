@@ -42,16 +42,24 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
     return hits
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def _extract_body(url: str, objective: str, max_chars: int | None) -> dict[str, Any]:
+    """No max_chars_total unless a cap is given, so Parallel returns the whole page."""
+    body: dict[str, Any] = {"urls": [url], "objective": objective, "advanced_settings": {"full_content": True}}
+    if max_chars is not None:
+        body["max_chars_total"] = max_chars
+    return body
+
+
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="POST", url="https://api.parallel.ai/v1/extract",
         headers={"x-api-key": os.environ["PARALLEL_API_KEY"], "Content-Type": "application/json"},
-        body={"urls": [url], "objective": objective, "max_chars_total": max_chars, "advanced_settings": {"full_content": True}},
+        body=_extract_body(url, objective, max_chars),
         timeout=120,
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     payload = payload if isinstance(payload, dict) else {}
     item = (payload.get("results") or [{}])[0]
     text = item.get("full_content") or "\n".join(item.get("excerpts") or [])

@@ -5,10 +5,9 @@ from __future__ import annotations
 import ipaddress
 import socket
 from importlib import import_module
-from typing import Any
+from typing import Any, Iterable
 from urllib.parse import urlparse
 
-from .custom_fetch import fetch_page
 from .tool_api import OurSideError, VendorCall, VendorSpec, load_setups
 
 # Each name is tools/<name>.yaml plus harness/adapters/<name>.py, in default run order.
@@ -28,6 +27,7 @@ TOOLS = (
     "nimble",
     "you",
     "keenable",
+    "openai",
 )
 ADAPTERS = {tool: import_module(f"{__package__}.adapters.{tool}") for tool in TOOLS}
 
@@ -48,8 +48,7 @@ def capability_inventory() -> list[dict[str, Any]]:
             "search": spec.web_search,
             "native_fetch": spec.native_fetch,
             "fetch_kind": spec.fetch_kind,
-            "custom_fetch": spec.custom_fetch,
-            "fetch_available": spec.native_fetch or spec.custom_fetch,
+            "fetch_available": spec.native_fetch,
         }
         for spec in VENDORS.values()
     ]
@@ -63,6 +62,15 @@ def validate_vendor_keys(vendor_keys: list[str] | tuple[str, ...]) -> None:
     unknown = sorted(set(vendor_keys) - set(VENDORS))
     if unknown:
         raise ValueError(f"unknown company-research vendors: {unknown}")
+
+
+def assert_mode_allowed(vendor_keys: Iterable[str], research_mode: str) -> None:
+    """Setups marked search_only (Brave, SERP, Parallel) are never run or scored in search+fetch."""
+    if research_mode != "search_and_fetch":
+        return
+    blocked = sorted({key for key in vendor_keys if key in VENDORS and VENDORS[key].search_only})
+    if blocked:
+        raise ValueError(f"{', '.join(blocked)} run in search-only mode only (search_only in tools/)")
 
 
 def dedupe(hits: list[dict[str, Any]], max_results: int) -> list[dict[str, Any]]:
@@ -84,7 +92,7 @@ def parse_hits(vendor_key: str, payload: Any, max_results: int) -> list[dict[str
     return dedupe(_ADAPTER_BY_SETUP[vendor_key].parse_hits(payload, max_results), max_results)
 
 
-def read_page(vendor_key: str, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(vendor_key: str, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     spec = VENDORS[vendor_key]
     if not spec.native_fetch:
         raise RuntimeError(f"{vendor_key} has no vendor-native fetch adapter")
@@ -149,34 +157,13 @@ def _assert_public_url(url: str) -> None:
         raise ValueError("web_fetch blocks localhost and private networks")
 
 
-def _custom_fetch(url: str, max_chars: int) -> VendorCall:
-    try:
-        page = fetch_page(url, max_chars=max_chars)
-        return VendorCall(
-            status="ok", latency_ms=page["latency_ms"],
-            raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
-            raw_response=page, error=None,
-            attempts=[{"attempt": 1, "provider": page["fetch_provider"]}],
-            cost_usd=0.0, page=page,
-        )
-    except Exception as exc:  # noqa: BLE001
-        return VendorCall(
-            status="error", latency_ms=0,
-            raw_request={"url": url, "fetch_kind": "custom_http_with_playwright_fallback"},
-            raw_response=None, error=f"{type(exc).__name__}: {exc}",
-            attempts=[], cost_usd=0.0,
-        )
-
-
-def fetch(vendor_key: str, url: str, *, objective: str, max_chars: int = 12_000) -> VendorCall:
+def fetch(vendor_key: str, url: str, *, objective: str, max_chars: int | None = None) -> VendorCall:
     spec = VENDORS[vendor_key]
-    if spec.custom_fetch:
-        return _custom_fetch(url, max_chars)
     if not spec.native_fetch:
         return VendorCall(
             status="unavailable", latency_ms=0,
             raw_request={"url": url, "vendor": vendor_key}, raw_response=None,
-            error="vendor-native web_fetch is unavailable; custom fetch is intentionally not implemented",
+            error="this setup has no fetch API",
             attempts=[], cost_usd=None,
         )
     _assert_public_url(url)

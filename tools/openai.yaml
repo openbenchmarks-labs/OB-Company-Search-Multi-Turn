@@ -1,0 +1,19 @@
+tool: openai
+# Model baseline, not a search API: the agent's own model with OpenAI's hosted web_search tool in place of a vendor.
+# One Responses call per question; OpenAI runs the searches inside it, capped at the run's --max-searches
+# (max_tool_calls). Needs the OpenAI API itself (OPENAI_API_KEY, no Azure variables set).
+# Price: $10 per 1,000 web_search calls; search content tokens are billed at the model's rates
+# (developers.openai.com/api/docs/pricing, checked 2026-12-16).
+setups:
+  openai_web_search:
+    provider_slug: openai
+    provider_name: OpenAI web search
+    config_slug: openai-web-search
+    endpoint: POST https://api.openai.com/v1/responses (tools web_search)
+    env_keys: [OPENAI_API_KEY]
+    native_fetch: false
+    search_only: true
+    native_search: true
+    request_config: {tools: [{type: web_search}], parallel_tool_calls: false, include: [web_search_call.action.sources]}
+    pricing:
+      search_usd: 0.01

@@ -6,8 +6,10 @@ setups:
     config_slug: seltz-companies
     endpoint: POST /v1/search scope=companies
     env_keys: [SELTZ_API_KEY]
-    native_fetch: false
-    custom_fetch: true
+    native_fetch: true
+    fetch_endpoint: POST /v1/fetch tier=pro
+    fetch_kind: seltz_fetch
     request_config: {scope: companies}
     pricing:
       search_usd: 0.005
+      fetch_usd: 0.001  # $1 per 1,000 URLs, pro tier

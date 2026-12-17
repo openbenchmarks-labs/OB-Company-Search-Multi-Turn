@@ -10,8 +10,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .agent import MODEL_LIST_PRICES, AgentConfig
-from .custom_fetch import validate_playwright_installation
 from .latency import unmarked_trials, write_report
+from . import model_client
 from .model_client import build_openai_client
 from .runner import RESEARCH_MODES, RunnerConfig, execute, runner_plan
 from .search_tools import DEFAULT_VENDOR_KEYS, VENDORS, validate_vendor_keys
@@ -104,6 +104,11 @@ def main() -> int:
         load_dotenv(ROOT / ".env")
 
     vendors = _csv(args.vendors)
+    native = [key for key in vendors if key in VENDORS and VENDORS[key].native_search]
+    if native and args.latency:
+        parser.error(f"{', '.join(native)} search inside the model call: no per-search latency to measure")
+    if native and model_client.provider() != "openai":
+        parser.error(f"{', '.join(native)} need the OpenAI API: set OPENAI_API_KEY and no AZURE_OPENAI_* variables")
     agent = AgentConfig(
         model=args.model,
         reasoning_effort=args.reasoning_effort,
@@ -146,8 +151,6 @@ def main() -> int:
     missing = [name for name in plan["required_env_when_executed"] if not os.getenv(name, "").strip()]
     if missing:
         parser.error(f"missing environment variables: {', '.join(missing)}")
-    if args.research_mode == "search_and_fetch" and any(VENDORS[key].custom_fetch for key in vendors):
-        validate_playwright_installation()
 
     client = build_openai_client()
     result = execute(config, client)

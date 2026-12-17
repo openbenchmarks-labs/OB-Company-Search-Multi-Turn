@@ -7,7 +7,7 @@ setups:
     endpoint: GET /res/v1/web/search
     env_keys: [BRAVE_SEARCH_API_KEY]
     native_fetch: false
-    custom_fetch: true
+    search_only: true
     request_config: {count: 10, result_filter: web}
     pricing:
       search_usd: 0.005

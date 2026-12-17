@@ -6,7 +6,7 @@ import os
 from typing import Any
 
 from .. import tool_api
-from ..tool_api import VendorCall, VendorSpec, hit
+from ..tool_api import VendorCall, VendorSpec, clip, hit
 
 SEARCH_URL = "https://sdk.nimbleway.com/v2/search"
 EXTRACT_URL = "https://sdk.nimbleway.com/v2/extract"
@@ -39,7 +39,7 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
     return hits
 
 
-def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorCall:
+def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:
     return tool_api.request(
         method="POST", url=EXTRACT_URL,
         headers={"Authorization": f"Bearer {os.environ['NIMBLE_API_KEY']}", "Content-Type": "application/json"},
@@ -47,7 +47,7 @@ def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int) -> VendorC
     )
 
 
-def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[str, Any]:
+def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int | None) -> dict[str, Any]:
     payload = payload if isinstance(payload, dict) else {}
     if payload.get("status") not in (None, "success"):
         raise RuntimeError("Nimble Extract returned an unsuccessful response")
@@ -58,6 +58,7 @@ def read_page(spec: VendorSpec, url: str, payload: Any, max_chars: int) -> dict[
     text = data.get("markdown") if isinstance(data, dict) else None
     if not isinstance(text, str) or not text.strip():
         raise RuntimeError("Nimble Extract returned no markdown content")
+    kept, truncated = clip(text, max_chars)
     return {"requested_url": url, "final_url": payload.get("url") or url,
-            "title": "", "text": text[:max_chars], "truncated": len(text) > max_chars,
+            "title": "", "text": kept, "truncated": truncated,
             "fetch_provider": "nimble_extract"}

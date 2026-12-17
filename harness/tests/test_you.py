@@ -60,10 +60,12 @@ class YouContracts(unittest.TestCase):
 
 class _Response:
     def __init__(self, output: list[dict], text: str = "") -> None:
-        self.output, self.output_text, self.usage = output, text, None
+        self.usage = None
+        self.output = output or [{"type": "message", "role": "assistant", "phase": "final_answer",
+                                  "content": [{"type": "output_text", "text": text}]}]
 
     def model_dump(self, **_: object) -> dict:
-        return {"model": "gpt-5.6-sol", "output_text": self.output_text}
+        return {"model": "gpt-5.6-sol", "output": self.output}
 
 
 class _SearchOnceClient(RawResponses):

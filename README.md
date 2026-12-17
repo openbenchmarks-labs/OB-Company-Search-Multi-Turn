@@ -16,7 +16,7 @@ Each question asks a multi-turn research agent to discover and verify a set of c
 
 ## Tools evaluated
 
-14 search tools configured in [`tools/`](tools/README.md), plus a no-search baseline (`none`):
+14 search tools configured in [`tools/`](tools/README.md), plus two model baselines: no search (`none`) and the model's own OpenAI web search (`openai`):
 
 `brave`, `context`, `exa`, `firecrawl`, `keenable`, `linkup`, `nimble`, `parallel`, `perplexity`, `seltz`, `serp`, `tavily`, `tinyfish`, `you`
 

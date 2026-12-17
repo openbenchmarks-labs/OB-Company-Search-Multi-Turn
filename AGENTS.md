@@ -7,7 +7,7 @@ Quick navigation guide for coding agents working in `OB-Company-Search-Multi-Tur
 | Folder | Owns | Files |
 |---|---|---|
 | **`data/`** | Question file format | `data/README.md` |
-| **`harness/`** | Execution only: CLI runner, agent loop, tool loading, search adapters, page fetch, dataset loading | `harness/run.py`, `harness/runner.py`, `harness/agent.py`, `harness/search_tools.py`, `harness/tool_api.py`, `harness/adapters/<tool>.py`, `harness/custom_fetch.py`, `harness/dataset.py`, `harness/answer_parser.py`, `harness/model_client.py`, `harness/tests/` |
+| **`harness/`** | Execution only: CLI runner, agent loop, tool loading, search adapters, dataset loading | `harness/run.py`, `harness/runner.py`, `harness/agent.py`, `harness/search_tools.py`, `harness/tool_api.py`, `harness/adapters/<tool>.py`, `harness/dataset.py`, `harness/answer_parser.py`, `harness/model_client.py`, `harness/tests/` |
 | **`tools/`** | Tool setups & pricing (one file per tool for clean PRs) | `tools/<tool>.yaml` |
 | **`judge/`** | Grading only: company matching, scores, board | `judge/leaderboard.py`, `judge/tests/` |
 
