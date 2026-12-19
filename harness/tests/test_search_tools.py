@@ -103,7 +103,7 @@ class SearchToolsTest(unittest.TestCase):
         self.assertEqual(
             set(VENDORS),
             {
-                "no_search", "context", "nimble_lite", "nimble_standard", "brave", "exa_deep", "exa_instant", "firecrawl", "linkup_fast",
+                "no_search", "context", "nimble_lite", "nimble_standard", "brave", "exa_lite", "firecrawl", "linkup_fast",
                 "linkup_standard", "parallel_advanced", "parallel_basic",
                 "parallel_fast", "parallel_turbo", "seltz_companies", "serp",
                 "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish", "perplexity",
@@ -112,7 +112,7 @@ class SearchToolsTest(unittest.TestCase):
         )
         capabilities = {row["vendor"]: row for row in capability_inventory()}
         for key in (
-            "context", "exa_deep", "exa_instant", "firecrawl", "linkup_fast",
+            "context", "exa_lite", "firecrawl", "linkup_fast",
             "linkup_standard", "parallel_advanced", "parallel_basic",
             "parallel_fast", "parallel_turbo", "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish",
             "perplexity", "seltz_companies", "keenable_pro", "keenable_realtime",
@@ -129,8 +129,7 @@ class SearchToolsTest(unittest.TestCase):
             "context": {"results": [{"url": "https://a.test", "title": "A", "description": "fallback",
                                       "highlights": {"code": "SUCCESS", "highlights": ["one"]}}]},
             "brave": {"web": {"results": [{"url": "https://a.test", "title": "A", "description": "one"}]}},
-            "exa_deep": {"results": [{"url": "https://a.test", "title": "A", "highlights": ["one"]}]},
-            "exa_instant": {"results": [{"url": "https://a.test", "title": "A", "highlights": ["one"]}]},
+            "exa_lite": {"results": [{"url": "https://a.test", "title": "A", "highlights": ["one"]}]},
             "firecrawl": {"data": {"web": [{"url": "https://a.test", "title": "A", "description": "one"}]}},
             "linkup_fast": {"results": [{"url": "https://a.test", "name": "A", "content": "one"}]},
             "linkup_standard": {"results": [{"url": "https://a.test", "name": "A", "content": "one"}]},
@@ -217,7 +216,7 @@ class SearchToolsTest(unittest.TestCase):
             ("perplexity", "PERPLEXITY_API_KEY", "query", "search_domain_filter", as_written),
             ("tinyfish", "TINYFISH_API_KEY", "query", "include_domains", as_written),
             ("keenable_pro", "KEENABLE_API_KEY", "query", "include_domains", as_written),
-            ("exa_deep", "EXA_API_KEY", "query", "includeDomains", as_written),
+            ("exa_lite", "EXA_API_KEY", "query", "includeDomains", as_written),
             ("you_highlights", "YOU_API_KEY", "query", "include_domains", as_written),
         ):
             with self.subTest(vendor=vendor):
@@ -319,7 +318,7 @@ class SearchToolsTest(unittest.TestCase):
     def test_board_fetches_send_no_length_cap_and_keep_the_whole_page(self) -> None:
         long_text = "x" * 50_000
         cases = {
-            "exa_instant": ("EXA_API_KEY", {"results": [{"url": "https://a.test", "text": long_text}]},
+            "exa_lite": ("EXA_API_KEY", {"results": [{"url": "https://a.test", "text": long_text}]},
                             lambda body: body["text"], "maxCharacters"),
             "parallel_advanced": ("PARALLEL_API_KEY", {"results": [{"url": "https://a.test", "full_content": long_text}]},
                                   lambda body: body, "max_chars_total"),
