@@ -80,11 +80,11 @@ class RunnerTest(unittest.TestCase):
             _dataset(dataset)
             for vendor in ("brave", "serp", "parallel_advanced", "parallel_fast"):
                 with self.subTest(vendor=vendor):
-                    config = RunnerConfig(dataset_path=dataset, output_dir=root / "runs", vendor_keys=(vendor, "exa_instant"),
+                    config = RunnerConfig(dataset_path=dataset, output_dir=root / "runs", vendor_keys=(vendor, "exa_lite"),
                                           trial_count=1, research_mode="search_and_fetch", agent=AgentConfig())
                     with self.assertRaisesRegex(ValueError, f"{vendor} run in search-only mode only"):
                         runner_plan(config)
-            for vendor in ("exa_instant", "keenable_pro", "seltz_companies"):
+            for vendor in ("exa_lite", "keenable_pro", "seltz_companies"):
                 with self.subTest(vendor=vendor):
                     config = RunnerConfig(dataset_path=dataset, output_dir=root / "runs", vendor_keys=(vendor,),
                                           trial_count=1, research_mode="search_and_fetch", agent=AgentConfig())
@@ -263,7 +263,7 @@ class ObjectiveSearchTest(unittest.TestCase):
              {"url": "https://a.test/page", "objective": "Funding round size for X."}, "Funding round size for X."),
             ("parallel_fast", {"objective": "Find X.", "search_query": "x"},
              {"url": "https://a.test/page", "objective": ""}, "Find companies"),
-            ("exa_deep", {"query": "x"}, {"url": "https://a.test/page"}, "Find companies"),
+            ("exa_lite", {"query": "x"}, {"url": "https://a.test/page"}, "Find companies"),
         )
         for vendor_key, search_args, fetch_args, expected in cases:
             with self.subTest(vendor=vendor_key):
