@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import unittest
+from dataclasses import asdict
 
+from harness.answer_parser import parse_company_set
 from judge.leaderboard import build_leaderboard, score_artifact
 
 
@@ -140,6 +143,26 @@ class JudgeTest(unittest.TestCase):
         artifact["case"]["gold"][0].update(name="Jüsto", domain="justo.mx", aliases=[])
         artifact["parsed_companies"][0].update(name="Justo", domain=None)
         self.assertEqual(score_artifact(artifact)["true_positive"], 1)
+
+    def _score_answer(self, *companies: tuple[str, str | None]) -> dict:
+        """Score a final answer as a run does: parsed first, then matched. Ground truth is Acme and Beta."""
+        answer = {"companies": [{"name": name, "domain": domain, "cited_urls": [], "evidence": []}
+                                for name, domain in companies]}
+        artifact = _artifact(1, correct=True)
+        artifact["case"]["gold"].append(
+            {"entity_key": "entity:beta", "name": "Beta", "domain": "beta.example", "aliases": []})
+        artifact["parsed_companies"] = [asdict(company) for company in parse_company_set(json.dumps(answer))]
+        return score_artifact(artifact)
+
+    def test_two_right_companies_given_one_domain_both_count(self) -> None:
+        score = self._score_answer(("Acme", "directory.example"), ("Beta", "directory.example"))
+        self.assertEqual((score["true_positive"], score["false_positive"], score["false_negative"]), (2, 0, 0))
+
+    def test_one_company_under_two_names_on_one_domain_counts_once(self) -> None:
+        right = self._score_answer(("Acme", "acme.example"), ("Acme Labs", "acme.example"))
+        self.assertEqual((right["true_positive"], right["false_positive"]), (1, 0))
+        wrong = self._score_answer(("Other", "other.example"), ("Other Labs", "other.example"))
+        self.assertEqual((wrong["true_positive"], wrong["false_positive"]), (0, 1))
 
 
 if __name__ == "__main__":

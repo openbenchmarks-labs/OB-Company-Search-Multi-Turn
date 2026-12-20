@@ -45,7 +45,7 @@ def parse_company_set(raw: str) -> list[ParsedCompany]:
     if not isinstance(payload, dict) or not isinstance(payload.get("companies"), list):
         raise ValueError("final response must be an object with a companies array")
     output: list[ParsedCompany] = []
-    seen: set[str] = set()
+    seen: set[tuple[str | None, str]] = set()
     for index, item in enumerate(payload["companies"], 1):
         if not isinstance(item, dict):
             raise ValueError(f"company {index} is not an object")
@@ -64,8 +64,10 @@ def parse_company_set(raw: str) -> list[ParsedCompany]:
                 evidence.append({"url": url, "claim": claim})
                 if url not in urls:
                     urls.append(url)
-        identity = domain or normalize_company_name(name)
-        if not identity or identity in seen:
+        # Two companies can carry one domain (a directory page, a shared parent), so a repeat is the same name on it;
+        # the judge decides which entries are one company.
+        identity = (domain, normalize_company_name(name))
+        if not any(identity) or identity in seen:
             continue
         seen.add(identity)
         output.append(ParsedCompany(name, domain, urls, evidence))
