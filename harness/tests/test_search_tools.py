@@ -99,6 +99,29 @@ class SearchToolsTest(unittest.TestCase):
             self.assertEqual(body["objective"], "YC fintech Series A")
             self.assertEqual(body["search_queries"], ["YC fintech Series A"])
 
+    def test_tinyfish_sends_agent_objective_as_purpose_and_falls_back_to_query(self) -> None:
+        empty_call = VendorCall(
+            status="ok", latency_ms=1, raw_request={}, raw_response={"results": []},
+            error=None, attempts=[], cost_usd=None,
+        )
+        with (
+            patch.dict(os.environ, {"TINYFISH_API_KEY": "test-key"}),
+            patch("harness.tool_api.request", return_value=empty_call) as request,
+        ):
+            search("tinyfish", "YC fintech Series A",
+                   objective="Find YC fintech companies that raised a Series A.")
+            self.assertEqual(
+                request.call_args.kwargs["params"],
+                {"query": "YC fintech Series A", "purpose": "Find YC fintech companies that raised a Series A."},
+            )
+            search("tinyfish", "YC fintech Series A", objective="   ")  # blank objective falls back to query
+            self.assertEqual(
+                request.call_args.kwargs["params"],
+                {"query": "YC fintech Series A", "purpose": "YC fintech Series A"},
+            )
+            search("tinyfish", "YC fintech Series A", objective="x" * 2500)
+            self.assertEqual(len(request.call_args.kwargs["params"]["purpose"]), 2000)
+
     def test_vendor_roster_and_fetch_inventory(self) -> None:
         self.assertEqual(
             set(VENDORS),

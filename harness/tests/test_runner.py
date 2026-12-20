@@ -237,7 +237,7 @@ class ObjectiveSearchTest(unittest.TestCase):
             "arguments": json.dumps({"objective": "Find YC fintech companies.", "search_query": "YC fintech"}),
         }]
         vendor_call = VendorCall("ok", 5, {}, {}, None, [], 0.005, hits=[])
-        for vendor_key in ("parallel_advanced", "parallel_fast"):
+        for vendor_key in ("parallel_advanced", "parallel_fast", "tinyfish"):
             with self.subTest(vendor=vendor_key):
                 client = FakeClient([FakeResponse({}, tool_call), FakeResponse({"companies": []})])
                 with patch("harness.agent.search", return_value=vendor_call) as search_mock:
@@ -263,6 +263,8 @@ class ObjectiveSearchTest(unittest.TestCase):
              {"url": "https://a.test/page", "objective": "Funding round size for X."}, "Funding round size for X."),
             ("parallel_fast", {"objective": "Find X.", "search_query": "x"},
              {"url": "https://a.test/page", "objective": ""}, "Find companies"),
+            ("tinyfish", {"objective": "Find X.", "search_query": "x"},
+             {"url": "https://a.test/page", "objective": "Funding round size for X."}, "Funding round size for X."),
             ("exa_lite", {"query": "x"}, {"url": "https://a.test/page"}, "Find companies"),
         )
         for vendor_key, search_args, fetch_args, expected in cases:
@@ -283,7 +285,7 @@ class ObjectiveSearchTest(unittest.TestCase):
                 fetch_mock.assert_called_once_with(vendor_key, "https://a.test/page", objective=expected)
                 self.assertEqual(
                     client.responses.requests[0]["tools"][1]["parameters"]["required"],
-                    ["url", "objective"] if vendor_key.startswith("parallel_") else ["url"],
+                    ["url", "objective"] if vendor_key != "exa_lite" else ["url"],
                 )
                 if vendor_key == "parallel_fast":  # empty fetch objective: flagged and stored with the run
                     self.assertEqual(result.objective_fallbacks, [{
