@@ -1,4 +1,4 @@
-"""You.com: search with highlights (and licensed knowledge answers when the setup asks), and the contents endpoint as the page fetch."""
+"""You.com: search with highlights (plus licensed knowledge cards when the setup asks), and the contents endpoint as the page fetch."""
 
 from __future__ import annotations
 
@@ -28,17 +28,24 @@ def parse_hits(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]
 
 
 def parse_knowledge(payload: dict[str, Any], max_results: int) -> list[dict[str, Any]]:
-    """Answers from You's licensed sources (knowledge: core); they carry provider credits, not URLs."""
-    return [
-        {
-            "title": str(item.get("title") or ""),
-            "answer": str(item.get("description") or ""),
-            "as_of": item.get("as_of"),
-            "providers": [str(a.get("name") or "") for a in item.get("attribution") or [] if isinstance(a, dict)],
-        }
-        for item in (payload.get("results") or {}).get("knowledge") or []
-        if isinstance(item, dict) and item.get("type") == "answer" and item.get("description")
-    ][:max_results]
+    """Cards from You's licensed sources; they carry provider credits, not URLs. Answer cards (knowledge standard)
+    keep the short form the board's earlier runs used. Companies and people cards (knowledge pro) go to the agent
+    whole, as You returned them."""
+    cards = []
+    for item in (payload.get("results") or {}).get("knowledge") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "answer":
+            if item.get("description"):
+                cards.append({
+                    "title": str(item.get("title") or ""),
+                    "answer": str(item.get("description") or ""),
+                    "as_of": item.get("as_of"),
+                    "providers": [str(a.get("name") or "") for a in item.get("attribution") or [] if isinstance(a, dict)],
+                })
+        elif item.get("data"):
+            cards.append(item)
+    return cards[:max_results]
 
 
 def fetch(spec: VendorSpec, url: str, objective: str, max_chars: int | None) -> VendorCall:

@@ -1,4 +1,4 @@
-"""Offline search and native fetch contracts for You highlights/core."""
+"""Offline search and native fetch contracts for You highlights, standard and pro."""
 import json
 import os
 import unittest
@@ -13,12 +13,13 @@ class YouContracts(unittest.TestCase):
     def test_search_and_separate_contents_fetch(self):
         payload = {"results": {"web": [{"url": "https://example.com", "snippets": ["fallback"],
                     "contents": {"highlights": ["Relevant evidence"]}}]}}
-        for arm in ("you_highlights", "you_highlights_core"):
+        knowledge = {"you_highlights_standard": {"mode": "standard"}, "you_highlights_pro": {"mode": "pro", "count": 10}}
+        for arm in ("you_highlights", "you_highlights_standard", "you_highlights_pro"):
             with self.subTest(arm=arm), patch.dict(os.environ, {"YOU_API_KEY": "test-key"}):
                 body = {"query": "Unchanged question?", "count": 8,
                         "extraction": {"extraction_mode": "highlights"}}
-                if arm.endswith("_core"):
-                    body["knowledge"] = "core"
+                if arm in knowledge:
+                    body["knowledge"] = knowledge[arm]
                 call_result = tool_api.VendorCall(status="ok", latency_ms=1, raw_request={}, raw_response=payload,
                                                  error=None, attempts=[], cost_usd=None)
                 with patch.object(tool_api, "request", return_value=call_result) as call:
@@ -38,7 +39,7 @@ class YouContracts(unittest.TestCase):
                 self.assertIn(arm, search_tools.DEFAULT_VENDOR_KEYS)
                 self.assertTrue(search_tools.VENDORS[arm].native_fetch)
 
-    def test_core_knowledge_answers_reach_the_agent(self):
+    def test_standard_knowledge_answers_reach_the_agent(self):
         payload = {"results": {
             "web": [{"url": "https://example.com", "contents": {"highlights": ["Web evidence"]}}],
             "knowledge": [{"type": "answer", "title": "Acme funding", "description": "Acme raised a $5M seed in 2023.",
@@ -47,12 +48,32 @@ class YouContracts(unittest.TestCase):
         search_reply = tool_api.VendorCall("ok", 1, {}, payload, None, [{"attempt": 1, "status_code": 200}], None)
         client = _SearchOnceClient()
         with patch.dict(os.environ, {"YOU_API_KEY": "test-key"}), patch.object(tool_api, "request", return_value=search_reply):
-            result = run_agent("Find funded companies", vendor_key="you_highlights_core", client=client,
+            result = run_agent("Find funded companies", vendor_key="you_highlights_standard", client=client,
                                config=AgentConfig(max_fetches=0, max_fetches_per_turn=None))
         self.assertEqual(result.status, "ok")
         seen = [json.loads(item["output"]) for item in client.inputs[-1] if item.get("type") == "function_call_output"]
         self.assertEqual(seen[0]["knowledge"][0]["answer"], "Acme raised a $5M seed in 2023.")
         self.assertEqual(seen[0]["knowledge"][0]["providers"], ["Licensed provider"])
+
+    def test_pro_company_cards_reach_the_agent_whole(self):
+        card = {"type": "companies", "title": "developer tools companies founded 2021 (31)",
+                "attribution": [{"name": "People Data Labs"}],
+                "data": {"rows": [{"name": "Zed Industries, Inc.", "website": "zed.dev", "established": "2021",
+                                   "headcount": "57", "funding_rounds": [{"date": "2022-03-01", "stage": "Series A"}],
+                                   "enrich_company_id": "co_1", "is_enrichable": {"company": True}}],
+                         "total_rows": 31, "truncated": True, "enrich_list_id": "cl_1"}}
+        payload = {"results": {
+            "web": [{"url": "https://example.com", "contents": {"highlights": ["Web evidence"]}}],
+            "knowledge": [card, {"type": "people", "title": "No rows"}],
+        }}
+        search_reply = tool_api.VendorCall("ok", 1, {}, payload, None, [{"attempt": 1, "status_code": 200}], None)
+        client = _SearchOnceClient()
+        with patch.dict(os.environ, {"YOU_API_KEY": "test-key"}), patch.object(tool_api, "request", return_value=search_reply):
+            result = run_agent("Find developer tools companies", vendor_key="you_highlights_pro", client=client,
+                               config=AgentConfig(max_fetches=0, max_fetches_per_turn=None))
+        self.assertEqual(result.status, "ok")
+        seen = [json.loads(item["output"]) for item in client.inputs[-1] if item.get("type") == "function_call_output"]
+        self.assertEqual(seen[0]["knowledge"], [card])
 
     def test_plain_you_not_in_roster(self):
         self.assertNotIn("you", search_tools.VENDORS)
