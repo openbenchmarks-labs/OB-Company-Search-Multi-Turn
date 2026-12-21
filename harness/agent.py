@@ -10,8 +10,9 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import urldefrag
 
+from .firecrawl_mcp import FirecrawlMcp
 from .search_tools import VENDORS, fetch, objective_search, search
-from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall, connect_ms, hit
+from .tool_api import ModelCallError, StopTool, VendorAccountError, VendorCall, connect_ms, hit, tool_config
 
 
 DEFAULT_MODEL = "gpt-5.6-sol"
@@ -440,6 +441,8 @@ def run_agent(
     spec = VENDORS[vendor_key]
     if spec.native_search:
         return _run_native(question, vendor_key=vendor_key, client=client, config=config)
+    if spec.mcp_search:
+        return _run_mcp(question, vendor_key=vendor_key, client=client, config=config)
     allow_fetch = spec.web_search and spec.native_fetch and config.max_fetches > 0
     uses_objective = objective_search(vendor_key)
     search_tool = OBJECTIVE_SEARCH_TOOL if uses_objective else WEB_SEARCH_TOOL
@@ -682,6 +685,226 @@ def _run_native(question: str, *, vendor_key: str, client: Any, config: AgentCon
     except Exception as exc:  # noqa: BLE001
         result.status = "error"
         result.error = f"{type(exc).__name__}: {exc}"
+    model_retry_ms = sum(wall - ms for wall, ms in zip(result.model_turn_wall_ms, result.model_turn_ms, strict=True))
+    result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before) - model_retry_ms)
+    try:
+        result.model_cost_usd = _model_cost(config, result.model_usage)
+    except ValueError as exc:
+        result.status = "error"
+        result.error = f"{type(exc).__name__}: {exc}"
+    return result
+
+
+MCP_RESULT_CHARS = 32_000
+_MCP_ACCOUNT_STATUSES = {401, 402, 403}
+_MCP_ACCOUNT_PHRASES = (
+    "api key is invalid",
+    "invalid api key",
+    "revoked",
+    "insufficient credits",
+    "payment required",
+    "unauthorized",
+)
+_MCP_FALLBACK_CREDITS = {
+    "firecrawl_search": 2.0,
+    "firecrawl_scrape": 1.0,
+    "alexandria_library_search": 0.0,
+    "alexandria_library_read": 0.0,
+}
+
+
+def _mcp_credits(text: str, tool_name: str) -> float:
+    """Read exact Firecrawl credits reported in an MCP tool reply, falling back to list defaults."""
+    try:
+        parsed = json.loads(text)
+    except (TypeError, json.JSONDecodeError):
+        return _MCP_FALLBACK_CREDITS.get(tool_name, 0.0)
+    if isinstance(parsed, dict):
+        for container in (parsed, parsed.get("data") if isinstance(parsed.get("data"), dict) else None):
+            if not isinstance(container, dict):
+                continue
+            for key in ("creditsCost", "creditsUsed", "credits_used"):
+                val = container.get(key)
+                if not isinstance(val, bool) and isinstance(val, (int, float)) and val >= 0:
+                    return float(val)
+        data = parsed.get("data")
+        if isinstance(data, dict) and isinstance(data.get("alexandria"), list):
+            total = 0.0
+            found = False
+            for item in data["alexandria"]:
+                if not isinstance(item, dict):
+                    continue
+                for key in ("creditsCost", "creditsUsed", "credits_used"):
+                    val = item.get(key)
+                    if not isinstance(val, bool) and isinstance(val, (int, float)) and val >= 0:
+                        total += float(val)
+                        found = True
+                        break
+            if found:
+                return total
+    return _MCP_FALLBACK_CREDITS.get(tool_name, 0.0)
+
+
+def _run_mcp(
+    question: str,
+    *,
+    vendor_key: str,
+    client: Any,
+    config: AgentConfig,
+    mcp: Any = None,
+) -> AgentResult:
+    """Firecrawl MCP (Scout + Alexandria): the same model, prompt, schema, and search budget over Firecrawl's
+    hosted MCP tools (`firecrawl_search`, `alexandria_library_search`, `alexandria_library_read`). Free catalogue
+    lookups (`alexandria_library_search`) do not consume the paid search budget; paid data calls count against
+    `config.max_searches` and `config.max_searches_per_turn`. Each call is priced from exact credits reported at
+    the Standard annual credit rate (`tools/firecrawl.yaml`)."""
+    spec = VENDORS[vendor_key]
+    allow_fetch = spec.native_fetch and config.max_fetches > 0
+    credit_usd = float(tool_config("firecrawl")["usd_per_credit"])
+    result = AgentResult(question, vendor_key, "", "error", None, 0)
+    connect_before = connect_ms()
+    started = time.perf_counter()
+    try:
+        mcp_client = mcp or FirecrawlMcp.from_env(tools=spec.request_config.get("tools"))
+        mcp_client.connect()
+        tools = mcp_client.tool_specs(allow_fetch=allow_fetch)
+        instructions = mcp_client.system_instructions()
+        conversation: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            *([{"role": "system", "content": instructions}] if instructions else []),
+            {"role": "system", "content": _budget(config, allow_fetch) + (
+                " Catalogue lookups (alexandria_library_search) are free and do not consume the search budget; "
+                "data calls (firecrawl_search, alexandria_library_read) each count as one search."
+            )},
+            {"role": "user", "content": question},
+        ]
+        paid_searches = 0
+        free_lookups = 0
+        for turn_zero in range(config.max_turns):
+            turn_index = turn_zero + 1
+            paid_this_turn = 0
+            final_turn = turn_index == config.max_turns
+            if final_turn:
+                conversation.append({
+                    "role": "system",
+                    "content": "This is the final turn. Return the best supported company set now.",
+                })
+            request: dict[str, Any] = {
+                "model": config.model,
+                "reasoning": {"effort": config.reasoning_effort},
+                "input": conversation,
+                "max_output_tokens": config.max_output_tokens,
+                "store": False,
+                "text": {
+                    "format": {
+                        "type": "json_schema",
+                        "name": "company_set",
+                        "strict": True,
+                        "schema": COMPANY_SET_SCHEMA,
+                    }
+                },
+            }
+            if tools and not final_turn:
+                request["tools"] = tools
+            turn_sent_at = time.time()
+            turn_connect_before = connect_ms()
+            turn_started = time.perf_counter()
+            try:
+                raw = client.responses.with_raw_response.create(**request)
+                response = raw.parse()
+            except Exception as exc:  # noqa: BLE001
+                raise ModelCallError(f"{type(exc).__name__}: {exc}") from exc
+            result.model_turn_wall_ms.append(
+                round((time.perf_counter() - turn_started) * 1000 - (connect_ms() - turn_connect_before)))
+            result.model_turn_ms.append(round(raw.elapsed.total_seconds() * 1000))
+            result.model_turn_at.append(turn_sent_at)
+            result.model_responses.append(_response_dict(response))
+            served_model = result.model_responses[-1].get("model")
+            usage = _usage(response)
+            _add_usage(result.model_usage, served_model, usage)
+            input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens = usage
+            result.input_tokens += input_tokens
+            result.cached_input_tokens += cached_input_tokens
+            result.cache_write_input_tokens += cache_write_input_tokens
+            result.output_tokens += output_tokens
+            calls = _function_calls(response)
+            if not calls:
+                result.final_response = _final_answer(result.model_responses[-1])
+                if not result.final_response:
+                    raise RuntimeError(f"model returned no structured output on turn {turn_index}")
+                if not any(trace.call.status == "ok" for trace in result.searches):
+                    raise RuntimeError("model returned without a successful MCP tool call")
+                result.status = "ok"
+                break
+
+            for item in getattr(response, "output", None) or []:
+                conversation.append(_item_as_input(item))
+            for call in calls:
+                name = _call_value(call, "name")
+                call_id = _call_value(call, "call_id") or _call_value(call, "id")
+                arguments = _arguments(call)
+                is_free = mcp_client.is_free(name)
+                if is_free:
+                    if free_lookups >= config.max_searches:
+                        conversation.append(_tool_output(call, {
+                            "error": f"not run: all {config.max_searches} free catalogue lookups are used",
+                        }))
+                        continue
+                else:
+                    if paid_searches >= config.max_searches:
+                        conversation.append(_tool_output(call, {
+                            "error": f"not run: all {config.max_searches} searches are used",
+                        }))
+                        continue
+                    if config.max_searches_per_turn is not None and paid_this_turn >= config.max_searches_per_turn:
+                        tool_turns_left = config.max_turns - turn_index - 1
+                        later = ("make this call again in a later turn" if tool_turns_left
+                                 else "no later turn can call tools; answer next turn")
+                        conversation.append(_tool_output(call, {
+                            "error": f"not run: at most {config.max_searches_per_turn} searches run in one turn; {later}",
+                            "searches_left": config.max_searches - paid_searches,
+                            "turns_left_for_tools": tool_turns_left,
+                        }))
+                        continue
+                    paid_this_turn += 1
+
+                mcp_call = mcp_client.call(name, arguments)
+                err_lower = (mcp_call.error or "").lower()
+                if mcp_call.error and (
+                    mcp_call.http_status in _MCP_ACCOUNT_STATUSES
+                    or any(phrase in err_lower for phrase in _MCP_ACCOUNT_PHRASES)
+                ):
+                    raise VendorAccountError(f"{vendor_key} {name} (HTTP {mcp_call.http_status}): {mcp_call.error}")
+
+                credits = 0.0 if (mcp_call.is_error or is_free) else _mcp_credits(mcp_call.text, name)
+                cost_usd = round(credits * credit_usd, 6)
+                vendor_call = VendorCall(
+                    status="error" if mcp_call.is_error else "ok",
+                    latency_ms=mcp_call.elapsed_ms,
+                    raw_request={"tool": name, "arguments": arguments},
+                    raw_response=mcp_call.raw if mcp_call.raw is not None else mcp_call.text[:MCP_RESULT_CHARS],
+                    error=mcp_call.error,
+                    attempts=[{"attempt": 1, "status_code": mcp_call.http_status, "latency_ms": mcp_call.elapsed_ms}],
+                    cost_usd=cost_usd,
+                )
+                label = f"{name}: {json.dumps(arguments, ensure_ascii=False)[:200]}"
+                result.searches.append(SearchTrace(turn_index, len(result.searches) + 1, call_id, label, vendor_call))
+                if not mcp_call.is_error:
+                    if is_free:
+                        free_lookups += 1
+                    else:
+                        paid_searches += 1
+                conversation.append(_tool_output(call, {
+                    "tool": name,
+                    "result": mcp_call.text[:MCP_RESULT_CHARS] if not mcp_call.is_error else "",
+                    "error": mcp_call.error,
+                }))
+        else:
+            raise RuntimeError("agent exhausted max_turns without a final company set")
+    except Exception as exc:  # noqa: BLE001
+        result.status = "error"
+        result.error = f"{type(exc).__name__}: {exc}"
+        result.stop_reason = exc.reason if isinstance(exc, StopTool) else None
     model_retry_ms = sum(wall - ms for wall, ms in zip(result.model_turn_wall_ms, result.model_turn_ms, strict=True))
     result.latency_ms = round((time.perf_counter() - started) * 1000 - (connect_ms() - connect_before) - model_retry_ms)
     try:
