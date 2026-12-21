@@ -105,6 +105,7 @@ class VendorSpec:
     web_search: bool = True
     search_only: bool = False  # never run in search+fetch
     native_search: bool = False  # the model's own hosted search inside its call (agent._run_native)
+    mcp_search: bool = False  # hosted MCP tool loop (agent._run_mcp, e.g. Firecrawl Scout + Alexandria)
 
     def public_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -176,6 +177,7 @@ def load_setups(tool: str) -> list[VendorSpec]:
             web_search=setup.get("web_search", True),
             search_only=setup.get("search_only", False),
             native_search=setup.get("native_search", False),
+            mcp_search=setup.get("mcp_search", False),
         ))
     return specs
 

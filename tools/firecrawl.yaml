@@ -1,9 +1,11 @@
 tool: firecrawl
-# Priced at the Hobby plan, the cheapest paid plan: $19 a month for 5,000 credits, so $0.0038 a credit.
-# A search of up to 10 results is 2 credits, a page is 1 (firecrawl.dev/pricing, read 25 Nov 2026).
+# Priced at the Standard plan billed annually ($83/mo for 100,000 credits, $0.00083/credit), matching
+# OpenFinSearch, Firmographics, and OB-Code-WebSearch (firecrawl.dev/pricing, docs.firecrawl.dev/billing).
+# A search of up to 10 results is 2 credits, a page scrape is 1 credit.
 # enrichment: true (Firecrawl's suggested setup for Multi-Turn, 17 Dec 2026) adds data.additionalResults; a search that
 # returns them uses 7 credits. Each call is priced from the creditsUsed it reports (adapter actual_cost); search_usd
 # (2 credits) applies only when a reply doesn't report it.
+usd_per_credit: 0.00083
 setups:
   firecrawl:
     provider_slug: firecrawl-search
@@ -17,5 +19,22 @@ setups:
     request_config:
       enrichment: true
     pricing:
-      search_usd: 0.0076
-      fetch_usd: 0.0038
+      search_usd: 0.00166
+      fetch_usd: 0.00083
+  firecrawl_mcp:
+    provider_slug: firecrawl-mcp
+    provider_name: Firecrawl MCP (Scout + Alexandria)
+    config_slug: firecrawl-mcp
+    endpoint: POST https://mcp.firecrawl.dev/v2/mcp
+    env_keys: [FIRECRAWL_API_KEY]
+    native_fetch: false
+    search_only: true
+    mcp_search: true
+    request_config:
+      tools:
+        - firecrawl_search
+        - alexandria_library_search
+        - alexandria_library_read
+    pricing:
+      search_usd: 0.00166
+      fetch_usd: 0.00083

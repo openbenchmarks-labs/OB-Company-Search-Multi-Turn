@@ -262,7 +262,8 @@ def execute(config: RunnerConfig, client: Any) -> dict[str, Any]:
 
     def run_vendor(vendor_key: str) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
-        if config.latency and VENDORS[vendor_key].web_search and any(
+        spec = VENDORS[vendor_key]
+        if config.latency and spec.web_search and not spec.native_search and not spec.mcp_search and any(
             _artifact_path(config, dataset["dataset"]["slug"], vendor_key, case["case_key"], 1) not in complete
             for case in cases
         ):

@@ -8,9 +8,10 @@ from typing import Any
 from .. import tool_api
 from ..tool_api import VendorCall, VendorSpec, hit, page
 
-# One credit at the Hobby plan rate (tools/firecrawl.yaml). A search reports the credits it used (creditsUsed): 2 for
-# plain results, 7 when enrichment adds additionalResults, 0 for some; the call is priced from that number.
-CREDIT_USD = 0.0038
+# One credit at the Standard annual plan rate (tools/firecrawl.yaml). A search reports the credits it used
+# (creditsUsed): 2 for plain results, 7 when enrichment adds additionalResults, 0 for empty results; the call is
+# priced from that number.
+CREDIT_USD = tool_api.tool_config("firecrawl")["usd_per_credit"]
 
 
 def search(spec: VendorSpec, query: str, max_results: int) -> VendorCall:
@@ -40,7 +41,7 @@ def parse_knowledge(payload: dict[str, Any], max_results: int) -> list[dict[str,
         if not isinstance(item, dict):
             continue
         inner = item.get("data") if isinstance(item.get("data"), dict) else {}
-        url = item.get("url") or inner.get("url")
+        url = item.get("url") or inner.get("url") or item.get("attachedToUrl")
         summary = item.get("summary") or inner.get("summary")
         if not (url or summary):
             continue
