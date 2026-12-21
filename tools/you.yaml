@@ -16,10 +16,10 @@ setups:
     pricing:
       search_usd: 0.005
       fetch_usd: 0.001
-  you_highlights_core:
-    provider_slug: you-highlights-core
-    provider_name: You highlights core
-    config_slug: you-highlights-core
+  you_highlights_standard:
+    provider_slug: you-highlights-standard
+    provider_name: You highlights standard
+    config_slug: you-highlights-standard
     endpoint: POST /v1/search
     env_keys: [YOU_API_KEY]
     native_fetch: true
@@ -28,7 +28,25 @@ setups:
     request_config:
       count: 10
       extraction: {extraction_mode: highlights}
-      knowledge: core
+      # Standard is what the old knowledge: core returned (you.com/docs/guides/search/knowledge).
+      knowledge: {mode: standard}
+    pricing:
+      search_usd: 0.005
+      fetch_usd: 0.001
+  you_highlights_pro:
+    provider_slug: you-highlights-pro
+    provider_name: You highlights pro
+    config_slug: you-highlights-pro
+    endpoint: POST /v1/search
+    env_keys: [YOU_API_KEY]
+    native_fetch: true
+    fetch_endpoint: POST /v1/contents
+    fetch_kind: you_contents
+    request_config:
+      count: 10
+      extraction: {extraction_mode: highlights}
+      # Pro adds companies and people cards; count caps each card at 10 rows, the same as the 10 web hits.
+      knowledge: {mode: pro, count: 10}
     pricing:
       search_usd: 0.005
       fetch_usd: 0.001

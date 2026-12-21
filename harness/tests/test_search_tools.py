@@ -106,7 +106,7 @@ class SearchToolsTest(unittest.TestCase):
                 "no_search", "context", "nimble_lite", "nimble_standard", "brave", "exa_lite", "firecrawl", "linkup_fast",
                 "linkup_standard", "parallel_advanced", "parallel_basic",
                 "parallel_fast", "parallel_turbo", "seltz_companies", "serp",
-                "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish", "perplexity",
+                "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_standard", "you_highlights_pro", "tinyfish", "perplexity",
                 "keenable_pro", "keenable_realtime", "openai_web_search",
             },
         )
@@ -114,7 +114,7 @@ class SearchToolsTest(unittest.TestCase):
         for key in (
             "context", "exa_lite", "firecrawl", "linkup_fast",
             "linkup_standard", "parallel_advanced", "parallel_basic",
-            "parallel_fast", "parallel_turbo", "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_core", "tinyfish",
+            "parallel_fast", "parallel_turbo", "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_standard", "you_highlights_pro", "tinyfish",
             "perplexity", "seltz_companies", "keenable_pro", "keenable_realtime",
         ):
             self.assertTrue(capabilities[key]["native_fetch"])
@@ -146,7 +146,7 @@ class SearchToolsTest(unittest.TestCase):
             "perplexity": {"results": [{"url": "https://a.test", "title": "A", "snippet": "one"}]},
             "keenable_pro": {"results": [{"url": "https://a.test", "title": "A", "snippet": "one"}]},
         }
-        fixtures["you_highlights_core"] = fixtures["you_highlights"]
+        fixtures["you_highlights_standard"] = fixtures["you_highlights_pro"] = fixtures["you_highlights"]
         fixtures["nimble_lite"] = {"results": [{"url": "https://a.test", "title": "A", "description": "one"}]}
         fixtures["nimble_standard"] = fixtures["nimble_lite"]
         fixtures["keenable_realtime"] = fixtures["keenable_pro"]
