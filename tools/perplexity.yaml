@@ -1,6 +1,6 @@
 tool: perplexity
-# The same search_context_size on both boards (the field is not in Perplexity's current API reference; the
-# harness sends one value everywhere). site: filters stay in the query. Pages come from the
+# search_type: web is the API's default (docs.perplexity.ai/api-reference/search-post, read 22 Dec 2026); the
+# snippet length is left at the API's default. site: filters stay in the query. Pages come from the
 # Context API ($1 per 1,000 fetched URLs, docs.perplexity.ai/docs/getting-started/pricing, read 25 Nov 2026).
 setups:
   perplexity:
@@ -14,7 +14,7 @@ setups:
     fetch_kind: perplexity_context
     request_config:
       max_results: 10
-      search_context_size: low
+      search_type: web
     pricing:
       search_usd: 0.005
       fetch_usd: 0.001

@@ -1,4 +1,4 @@
-"""Perplexity: search at one context size on both boards, and the Context API as the page fetch."""
+"""Perplexity: web search with the API's default snippet length, and the Context API as the page fetch."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def search(spec: VendorSpec, query: str, max_results: int) -> VendorCall:
     body = {
         "query": query,
         "max_results": min(max_results, 20),
-        "search_context_size": spec.request_config["search_context_size"],
+        "search_type": spec.request_config["search_type"],
     }
     return tool_api.request(method="POST", url="https://api.perplexity.ai/search", headers=_headers(), body=body)
 
