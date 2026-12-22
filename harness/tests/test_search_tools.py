@@ -108,7 +108,7 @@ class SearchToolsTest(unittest.TestCase):
                 "linkup_standard", "parallel_advanced", "parallel_basic",
                 "parallel_fast", "parallel_turbo", "seltz_companies", "serp",
                 "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_standard", "you_highlights_pro", "tinyfish", "perplexity",
-                "keenable_pro", "keenable_realtime", "openai_web_search",
+                "keenable_pro", "keenable_realtime", "octen_premier", "openai_web_search",
             },
         )
         capabilities = {row["vendor"]: row for row in capability_inventory()}
@@ -150,6 +150,7 @@ class SearchToolsTest(unittest.TestCase):
             "keenable_pro": {"results": [{"url": "https://a.test", "title": "A", "snippet": "one"}]},
         }
         fixtures["you_highlights_standard"] = fixtures["you_highlights_pro"] = fixtures["you_highlights"]
+        fixtures["octen_premier"] = {"data": {"results": [{"url": "https://a.test", "title": "A", "highlight": "one"}]}}
         fixtures["nimble_lite"] = {"results": [{"url": "https://a.test", "title": "A", "description": "one"}]}
         fixtures["nimble_standard"] = fixtures["nimble_lite"]
         fixtures["keenable_realtime"] = fixtures["keenable_pro"]

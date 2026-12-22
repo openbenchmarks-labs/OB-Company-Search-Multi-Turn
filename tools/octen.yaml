@@ -1,0 +1,18 @@
+tool: octen
+# Price: docs.octen.ai/overview/pricing, per search call; highlights are included.
+# result_type: dynamic returns only relevant results, up to count, and sizes each highlight to its page.
+setups:
+  octen_premier:
+    provider_slug: octen-premier
+    provider_name: Octen Web Search Premier
+    config_slug: octen-premier
+    endpoint: POST /search-premier
+    env_keys: [OCTEN_API_KEY]
+    native_fetch: false
+    search_only: true
+    request_config:
+      result_type: dynamic
+      language: [en]
+      highlight: {enable: true}
+    pricing:
+      search_usd: 0.00375

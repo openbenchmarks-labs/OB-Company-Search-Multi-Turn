@@ -1,6 +1,6 @@
 # OB-Company-Search-Multi-Turn
 
-Open, independent benchmark of web search APIs for research agents: which search API helps a multi-turn agent find and verify companies that match several criteria at once, such as investor, accelerator, funding and location. The agent, model and search budget stay fixed; only the search configuration changes. Search APIs with a setup here: Brave, Context, Exa, Firecrawl, Keenable, Linkup, Nimble, Parallel, Perplexity, Seltz, SERP, Tavily, TinyFish and You.com.
+Open, independent benchmark of web search APIs for research agents: which search API helps a multi-turn agent find and verify companies that match several criteria at once, such as investor, accelerator, funding and location. The agent, model and search budget stay fixed; only the search configuration changes. Search APIs with a setup here: Brave, Context, Exa, Firecrawl, Keenable, Linkup, Nimble, Octen, Parallel, Perplexity, Seltz, SERP, Tavily, TinyFish and You.com.
 
 **Live leaderboard:** [openbenchmarks.com/multi-turn-company-search](https://openbenchmarks.com/multi-turn-company-search) · **Public dataset:** [`openbenchmarks/OB-Company-Search-Multi-Turn-Val`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn-Val)
 
@@ -16,9 +16,9 @@ Each question asks a multi-turn research agent to discover and verify a set of c
 
 ## Tools evaluated
 
-14 search tools configured in [`tools/`](tools/README.md), plus two model baselines: no search (`none`) and the model's own OpenAI web search (`openai`):
+15 search tools configured in [`tools/`](tools/README.md), plus two model baselines: no search (`none`) and the model's own OpenAI web search (`openai`):
 
-`brave`, `context`, `exa`, `firecrawl`, `keenable`, `linkup`, `nimble`, `parallel`, `perplexity`, `seltz`, `serp`, `tavily`, `tinyfish`, `you`
+`brave`, `context`, `exa`, `firecrawl`, `keenable`, `linkup`, `nimble`, `octen`, `parallel`, `perplexity`, `seltz`, `serp`, `tavily`, `tinyfish`, `you`
 
 ## Dataset
 
@@ -33,7 +33,7 @@ See [`data/README.md`](data/README.md) for the complete dataset schema.
 
 - [`data/`](data/README.md): Dataset file schema and integrity rules (no question files committed).
 - [`harness/`](harness/README.md): Multi-turn research agent loop, search API adapters, and CLI runner (`harness/run.py`).
-- [`tools/`](tools/README.md): One `<tool>.yaml` config per search tool, with setups and pricing (14 tools).
+- [`tools/`](tools/README.md): One `<tool>.yaml` config per search tool, with setups and pricing (15 tools).
 - [`judge/`](judge/README.md): Entity matching, precision/recall/F1/exact-set scoring, and leaderboard builder (`judge/leaderboard.py`).
 - [`benchmark.yaml`](benchmark.yaml): Benchmark contract, scope, and refresh cadence.
 - [`AGENTS.md`](AGENTS.md): Entry guide for coding agents.
