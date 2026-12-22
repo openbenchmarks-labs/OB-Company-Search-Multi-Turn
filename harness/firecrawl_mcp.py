@@ -17,14 +17,35 @@ from dataclasses import dataclass, field
 from typing import Any
 
 DEFAULT_URL = "https://mcp.firecrawl.dev/v2/mcp"
-# The recommended tool set: the agent searches the web, reads pages, and reads structured data from
-# Alexandria providers (companies, people, finance, filings, jobs, news and more) when a provider covers the task.
-DEFAULT_TOOLS = ("firecrawl_search", "firecrawl_scrape", "alexandria_library_search", "alexandria_library_read")
+# The recommended tool set: the agent searches the web, reads pages, searches/enriches B2B people & companies
+# via Alexandria's waterfalls, and explores/runs catalogued Alexandria providers when a provider covers the task.
+DEFAULT_TOOLS = (
+    "firecrawl_search",
+    "firecrawl_scrape",
+    "people_company_search",
+    "people_company_enrich",
+    "alexandria_library_search",
+    "alexandria_library_read",
+)
 # Catalogue browsing returns contracts, not data, and is free; it is not charged against the search budget.
 FREE_TOOLS = ("alexandria_library_search",)
 FETCH_TOOLS = ("firecrawl_scrape",)
 PROTOCOL_VERSION = "2025-03-26"
 MAX_TOOL_DESCRIPTION = 1024  # OpenAI function-tool description limit
+
+
+def _normalize_description(spec: dict[str, Any]) -> str:
+    return " ".join((spec.get("description") or "").split())
+
+
+def _split_description(description: str) -> tuple[str, str]:
+    """Keep the function-tool description within OpenAI's 1,024-char limit without losing its tail."""
+    if len(description) <= MAX_TOOL_DESCRIPTION:
+        return description, ""
+    head = description[: MAX_TOOL_DESCRIPTION - 1]
+    cut = head.rsplit(" ", 1)[0] if " " in head else head
+    tail = description[len(cut):].lstrip()
+    return cut + "…", tail
 
 
 @dataclass
@@ -128,20 +149,31 @@ class FirecrawlMcp:
         for spec in self._specs:
             if spec["name"] in FETCH_TOOLS and not allow_fetch:
                 continue
-            description = " ".join((spec.get("description") or "").split())
-            if len(description) > MAX_TOOL_DESCRIPTION:
-                description = description[: MAX_TOOL_DESCRIPTION - 1].rsplit(" ", 1)[0] + "…"
+            description, _ = _split_description(_normalize_description(spec))
             parameters = dict(spec.get("inputSchema") or {"type": "object", "properties": {}})
             parameters.pop("$schema", None)
             out.append({"type": "function", "name": spec["name"], "description": description,
                         "parameters": parameters, "strict": False})
         return out
 
-    def system_instructions(self) -> str:
+    def system_instructions(self, *, allow_fetch: bool = True) -> str:
         """The server's instructions for the model, added after the harness's own system prompt, as an MCP client
-        would. FIRECRAWL_MCP_INSTRUCTIONS=0 leaves them out (an ablation knob, not a setup)."""
+        would, plus any server tool-description text clipped by OpenAI's 1,024-char tool-description limit.
+        FIRECRAWL_MCP_INSTRUCTIONS=0 leaves them out (an ablation knob, not a setup)."""
         self.connect()
-        return "" if os.environ.get("FIRECRAWL_MCP_INSTRUCTIONS") == "0" else self.instructions
+        if os.environ.get("FIRECRAWL_MCP_INSTRUCTIONS") == "0":
+            return ""
+        parts = [self.instructions] if self.instructions else []
+        overflow: list[str] = []
+        for spec in self._specs:
+            if spec["name"] in FETCH_TOOLS and not allow_fetch:
+                continue
+            _, tail = _split_description(_normalize_description(spec))
+            if tail:
+                overflow.append(f"- {spec['name']} (continued): {tail}")
+        if overflow:
+            parts.append("Additional MCP tool descriptions:\n" + "\n".join(overflow))
+        return "\n\n".join(parts)
 
     def is_free(self, name: str) -> bool:
         return name in FREE_TOOLS

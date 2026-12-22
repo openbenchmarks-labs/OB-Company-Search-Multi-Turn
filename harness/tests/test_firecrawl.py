@@ -72,11 +72,13 @@ class _FakeMcp:
     def tool_specs(self, *, allow_fetch=False):
         return [
             {"type": "function", "name": "firecrawl_search", "description": "Search web", "parameters": {"type": "object", "properties": {}}, "strict": False},
+            {"type": "function", "name": "people_company_search", "description": "Search companies", "parameters": {"type": "object", "properties": {}}, "strict": False},
+            {"type": "function", "name": "people_company_enrich", "description": "Enrich companies", "parameters": {"type": "object", "properties": {}}, "strict": False},
             {"type": "function", "name": "alexandria_library_search", "description": "Find providers", "parameters": {"type": "object", "properties": {}}, "strict": False},
             {"type": "function", "name": "alexandria_library_read", "description": "Read provider", "parameters": {"type": "object", "properties": {}}, "strict": False},
         ]
 
-    def system_instructions(self):
+    def system_instructions(self, *, allow_fetch=False):
         return "Prefer Alexandria providers for structured company data."
 
     def is_free(self, name):
@@ -189,6 +191,96 @@ class FirecrawlMcpContracts(unittest.TestCase):
         res = _run_mcp("Find companies", vendor_key="firecrawl_mcp", client=_ScriptedClient([turn1]), config=cfg, mcp=mcp)
         self.assertEqual(res.status, "error")
         self.assertEqual(res.stop_reason, "tool key refused or out of credit")
+
+    def test_firecrawl_mcp_config_exposes_company_waterfall_and_alexandria_tools(self):
+        from harness.search_tools import VENDORS
+
+        self.assertEqual(
+            VENDORS["firecrawl_mcp"].request_config["tools"],
+            [
+                "firecrawl_search",
+                "people_company_search",
+                "people_company_enrich",
+                "alexandria_library_search",
+                "alexandria_library_read",
+            ],
+        )
+
+    def test_long_tool_descriptions_keep_1024_cap_and_preserve_tail_in_instructions(self):
+        from harness.firecrawl_mcp import FirecrawlMcp, MAX_TOOL_DESCRIPTION
+
+        tail_marker = "Authenticated search combines web results and Alexandria provider matches."
+        long_desc = ("Web search guidance. " * 60) + tail_marker
+        self.assertGreater(len(long_desc), MAX_TOOL_DESCRIPTION)
+
+        mcp = FirecrawlMcp(api_key="test-key", tools=("firecrawl_search", "firecrawl_scrape"))
+        mcp.instructions = "Base server instructions."
+        mcp._specs = [
+            {"name": "firecrawl_search", "description": long_desc, "inputSchema": {"type": "object", "properties": {}}},
+            {"name": "firecrawl_scrape", "description": ("Scrape " * 250) + "FETCH_TAIL", "inputSchema": {"type": "object", "properties": {}}},
+        ]
+        specs = mcp.tool_specs(allow_fetch=False)
+        self.assertEqual([s["name"] for s in specs], ["firecrawl_search"])
+        self.assertLessEqual(len(specs[0]["description"]), MAX_TOOL_DESCRIPTION)
+        self.assertNotIn(tail_marker, specs[0]["description"])
+
+        instructions = mcp.system_instructions(allow_fetch=False)
+        self.assertIn("Base server instructions.", instructions)
+        self.assertIn("firecrawl_search (continued):", instructions)
+        self.assertIn(tail_marker, instructions)
+        self.assertNotIn("FETCH_TAIL", instructions)
+
+    def test_mcp_credits_prices_people_company_search_and_enrich_exactly(self):
+        from harness.agent import _mcp_credits
+
+        # people_company_search reports top-level `credits`
+        self.assertEqual(_mcp_credits(json.dumps({"results": [], "credits": 12}), "people_company_search"), 12.0)
+        # Fallback to providers[].credits when top-level `credits` is absent
+        self.assertEqual(
+            _mcp_credits(json.dumps({"providers": [{"name": "a", "credits": 3}, {"name": "b", "credits": 4}]}), "people_company_search"),
+            7.0,
+        )
+        # people_company_enrich reports `credits_used`
+        self.assertEqual(_mcp_credits(json.dumps({"companies": [], "credits_used": 9}), "people_company_enrich"), 9.0)
+        # structuredContent fallback when text is non-JSON
+        self.assertEqual(
+            _mcp_credits("summary text", "people_company_search", raw={"structuredContent": {"credits": 6}}),
+            6.0,
+        )
+
+    def test_mcp_budget_note_lists_all_paid_tools_and_same_turn_batching(self):
+        from types import SimpleNamespace
+        from harness.agent import _run_mcp
+        from harness.firecrawl_mcp import McpCall
+
+        mcp = _FakeMcp([
+            McpCall("people_company_search", {"entity": "company"}, json.dumps({"results": [{"name": "Acme"}], "credits": 8}), False, 200, 40),
+            McpCall("people_company_enrich", {"companies": [{"domain": "acme.com"}]}, json.dumps({"companies": [{"input_index": 0}], "credits_used": 3}), False, 200, 35),
+        ])
+        turn1 = SimpleNamespace(
+            output=[
+                {"type": "function_call", "call_id": "c1", "name": "people_company_search", "arguments": json.dumps({"entity": "company"})},
+                {"type": "function_call", "call_id": "c2", "name": "people_company_enrich", "arguments": json.dumps({"companies": [{"domain": "acme.com"}]})},
+            ],
+            usage={"input_tokens": 900, "output_tokens": 120},
+            model_dump=lambda **_: {"model": "gpt-6.1-sol", "output": [], "usage": {"input_tokens": 900, "output_tokens": 120}},
+        )
+        final_json = json.dumps({"companies": [{"name": "Acme", "domain": "acme.com", "cited_urls": ["https://acme.com"], "evidence": [{"url": "https://acme.com", "claim": "Matches"}]}]})
+        turn2 = SimpleNamespace(
+            output=[],
+            usage={"input_tokens": 1100, "output_tokens": 90},
+            model_dump=lambda **_: {"model": "gpt-6.1-sol", "output": [{"type": "message", "content": [{"type": "output_text", "text": final_json}]}], "usage": {"input_tokens": 1100, "output_tokens": 90}},
+        )
+        client = _ScriptedClient([turn1, turn2])
+        cfg = AgentConfig(model="gpt-6.1-sol", max_fetches=0, max_fetches_per_turn=None)
+        res = _run_mcp("Find companies", vendor_key="firecrawl_mcp", client=client, config=cfg, mcp=mcp)
+        self.assertEqual(res.status, "ok")
+        self.assertAlmostEqual(res.searches[0].call.cost_usd, 8 * 0.00083)
+        self.assertAlmostEqual(res.searches[1].call.cost_usd, 3 * 0.00083)
+        budget_msg = [m["content"] for m in client.inputs[0] if m.get("role") == "system"][-1]
+        self.assertIn("people_company_search", budget_msg)
+        self.assertIn("people_company_enrich", budget_msg)
+        self.assertIn("same turn alongside paid calls", budget_msg)
 
 
 if __name__ == "__main__":

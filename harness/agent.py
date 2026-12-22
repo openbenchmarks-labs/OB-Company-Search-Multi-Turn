@@ -708,40 +708,68 @@ _MCP_ACCOUNT_PHRASES = (
 _MCP_FALLBACK_CREDITS = {
     "firecrawl_search": 2.0,
     "firecrawl_scrape": 1.0,
+    "people_company_search": 0.0,
+    "people_company_enrich": 0.0,
     "alexandria_library_search": 0.0,
     "alexandria_library_read": 0.0,
 }
+_MCP_CREDIT_KEYS = ("creditsCost", "creditsUsed", "credits_used", "credits")
 
 
-def _mcp_credits(text: str, tool_name: str) -> float:
-    """Read exact Firecrawl credits reported in an MCP tool reply, falling back to list defaults."""
-    try:
-        parsed = json.loads(text)
-    except (TypeError, json.JSONDecodeError):
-        return _MCP_FALLBACK_CREDITS.get(tool_name, 0.0)
-    if isinstance(parsed, dict):
-        for container in (parsed, parsed.get("data") if isinstance(parsed.get("data"), dict) else None):
-            if not isinstance(container, dict):
+def _extract_credits_from_obj(parsed: Any) -> float | None:
+    if not isinstance(parsed, dict):
+        return None
+    for container in (parsed, parsed.get("data") if isinstance(parsed.get("data"), dict) else None):
+        if not isinstance(container, dict):
+            continue
+        for key in _MCP_CREDIT_KEYS:
+            val = container.get(key)
+            if not isinstance(val, bool) and isinstance(val, (int, float)) and val >= 0:
+                return float(val)
+    data = parsed.get("data")
+    if isinstance(data, dict) and isinstance(data.get("alexandria"), list):
+        total = 0.0
+        found = False
+        for item in data["alexandria"]:
+            if not isinstance(item, dict):
                 continue
-            for key in ("creditsCost", "creditsUsed", "credits_used"):
-                val = container.get(key)
+            for key in _MCP_CREDIT_KEYS:
+                val = item.get(key)
                 if not isinstance(val, bool) and isinstance(val, (int, float)) and val >= 0:
-                    return float(val)
-        data = parsed.get("data")
-        if isinstance(data, dict) and isinstance(data.get("alexandria"), list):
-            total = 0.0
-            found = False
-            for item in data["alexandria"]:
-                if not isinstance(item, dict):
-                    continue
-                for key in ("creditsCost", "creditsUsed", "credits_used"):
-                    val = item.get(key)
-                    if not isinstance(val, bool) and isinstance(val, (int, float)) and val >= 0:
-                        total += float(val)
-                        found = True
-                        break
-            if found:
-                return total
+                    total += float(val)
+                    found = True
+                    break
+        if found:
+            return total
+    providers = parsed.get("providers")
+    if isinstance(providers, list):
+        total = 0.0
+        found = False
+        for item in providers:
+            if not isinstance(item, dict):
+                continue
+            val = item.get("credits")
+            if not isinstance(val, bool) and isinstance(val, (int, float)) and val >= 0:
+                total += float(val)
+                found = True
+        if found:
+            return total
+    return None
+
+
+def _mcp_credits(text: str, tool_name: str, raw: Any = None) -> float:
+    """Read exact Firecrawl credits reported in an MCP tool reply, falling back to list defaults."""
+    candidates: list[Any] = []
+    try:
+        candidates.append(json.loads(text))
+    except (TypeError, json.JSONDecodeError):
+        pass
+    if isinstance(raw, dict) and isinstance(raw.get("structuredContent"), dict):
+        candidates.append(raw["structuredContent"])
+    for parsed in candidates:
+        found = _extract_credits_from_obj(parsed)
+        if found is not None:
+            return found
     return _MCP_FALLBACK_CREDITS.get(tool_name, 0.0)
 
 
@@ -754,10 +782,11 @@ def _run_mcp(
     mcp: Any = None,
 ) -> AgentResult:
     """Firecrawl MCP (Scout + Alexandria): the same model, prompt, schema, and search budget over Firecrawl's
-    hosted MCP tools (`firecrawl_search`, `alexandria_library_search`, `alexandria_library_read`). Free catalogue
-    lookups (`alexandria_library_search`) do not consume the paid search budget; paid data calls count against
-    `config.max_searches` and `config.max_searches_per_turn`. Each call is priced from exact credits reported at
-    the Standard annual credit rate (`tools/firecrawl.yaml`)."""
+    hosted MCP tools (`firecrawl_search`, `people_company_search`, `people_company_enrich`,
+    `alexandria_library_search`, `alexandria_library_read`). Free catalogue lookups (`alexandria_library_search`)
+    do not consume the paid search budget; paid data calls count against `config.max_searches` and
+    `config.max_searches_per_turn`. Each call is priced from exact credits reported at the Standard annual credit
+    rate (`tools/firecrawl.yaml`)."""
     spec = VENDORS[vendor_key]
     allow_fetch = spec.native_fetch and config.max_fetches > 0
     credit_usd = float(tool_config("firecrawl")["usd_per_credit"])
@@ -768,14 +797,23 @@ def _run_mcp(
         mcp_client = mcp or FirecrawlMcp.from_env(tools=spec.request_config.get("tools"))
         mcp_client.connect()
         tools = mcp_client.tool_specs(allow_fetch=allow_fetch)
-        instructions = mcp_client.system_instructions()
+        instructions = mcp_client.system_instructions(allow_fetch=allow_fetch)
+        free_names = [t["name"] for t in tools if mcp_client.is_free(t["name"])]
+        paid_names = [t["name"] for t in tools if not mcp_client.is_free(t["name"])]
+        if free_names and paid_names:
+            mcp_budget_note = (
+                f" Catalogue lookups ({', '.join(free_names)}) are free, do not consume the search budget, "
+                f"and can run in the same turn alongside paid calls; "
+                f"data calls ({', '.join(paid_names)}) each count as one search."
+            )
+        elif paid_names:
+            mcp_budget_note = f" Data calls ({', '.join(paid_names)}) each count as one search."
+        else:
+            mcp_budget_note = ""
         conversation: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             *([{"role": "system", "content": instructions}] if instructions else []),
-            {"role": "system", "content": _budget(config, allow_fetch) + (
-                " Catalogue lookups (alexandria_library_search) are free and do not consume the search budget; "
-                "data calls (firecrawl_search, alexandria_library_read) each count as one search."
-            )},
+            {"role": "system", "content": _budget(config, allow_fetch) + mcp_budget_note},
             {"role": "user", "content": question},
         ]
         paid_searches = 0
@@ -876,7 +914,7 @@ def _run_mcp(
                 ):
                     raise VendorAccountError(f"{vendor_key} {name} (HTTP {mcp_call.http_status}): {mcp_call.error}")
 
-                credits = 0.0 if (mcp_call.is_error or is_free) else _mcp_credits(mcp_call.text, name)
+                credits = 0.0 if (mcp_call.is_error or is_free) else _mcp_credits(mcp_call.text, name, raw=mcp_call.raw)
                 cost_usd = round(credits * credit_usd, 6)
                 vendor_call = VendorCall(
                     status="error" if mcp_call.is_error else "ok",

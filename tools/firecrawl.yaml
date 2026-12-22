@@ -33,6 +33,8 @@ setups:
     request_config:
       tools:
         - firecrawl_search
+        - people_company_search
+        - people_company_enrich
         - alexandria_library_search
         - alexandria_library_read
     pricing:
