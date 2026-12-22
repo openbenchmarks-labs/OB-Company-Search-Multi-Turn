@@ -125,8 +125,11 @@ class VendorCall:
     hits: list[dict[str, Any]] | None = None
     page: dict[str, Any] | None = None
     knowledge: list[dict[str, Any]] | None = None
+    account_refused: bool = False  # set by an adapter whose API reports a refused account its own way (Octen: 403)
 
     def account_error(self) -> bool:
+        if self.account_refused:
+            return True
         if not self.attempts:
             return False
         if self.attempts[-1].get("status_code") in ACCOUNT_STATUS:
