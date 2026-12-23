@@ -2,7 +2,7 @@
 
 Open, independent benchmark of web search APIs for research agents: which search API helps a multi-turn agent find and verify companies that match several criteria at once, such as investor, accelerator, funding and location. The agent, model and search budget stay fixed; only the search configuration changes. Search APIs with a setup here: Brave, Context, Exa, Firecrawl, Keenable, Linkup, Nimble, Octen, Parallel, Perplexity, Seltz, SERP, Tavily, TinyFish and You.com.
 
-**Live leaderboard:** [openbenchmarks.com/multi-turn-company-search](https://openbenchmarks.com/multi-turn-company-search) · **Public dataset:** [`openbenchmarks/OB-Company-Search-Multi-Turn-Val`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn-Val)
+**Live leaderboard:** [openbenchmarks.com/multi-turn-company-search](https://openbenchmarks.com/multi-turn-company-search) · **Public dataset:** [`openbenchmarks/OB-Company-Search-Multi-Turn`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn) · **Validation dataset:** [`openbenchmarks/OB-Company-Search-Multi-Turn-Val`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn-Val)
 
 Published and maintained by **[OpenBenchmarks Labs](https://openbenchmarks.com)**.
 
@@ -10,7 +10,6 @@ Published and maintained by **[OpenBenchmarks Labs](https://openbenchmarks.com)*
 
 Each question asks a multi-turn research agent to discover and verify a set of companies that jointly satisfy multiple constraints (spanning investor, accelerator, funding, and other firmographic predicates).
 
-- **Two boards:** **Search only** and **Search + fetch** are evaluated separately.
 - **Fixed protocol:** Every tool runs behind the same research agent loop (`harness/agent.py`), model, and search budget.
 - **Scoring:** `judge/leaderboard.py` matches each returned company to ground truth by domain or canonical name/alias and computes precision, recall, F1, exact-set accuracy, latency, and cost across trials.
 
@@ -24,7 +23,8 @@ Each question asks a multi-turn research agent to discover and verify a set of c
 
 No question files are committed to this repository.
 
-- **Public split:** Published on Hugging Face at [`openbenchmarks/OB-Company-Search-Multi-Turn-Val`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn-Val). Access is gated: request it on the dataset page, then download with a Hugging Face token.
+- **Public split:** 10 example questions, open on Hugging Face at [`openbenchmarks/OB-Company-Search-Multi-Turn`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn).
+- **Validation split:** 25 questions on Hugging Face at [`openbenchmarks/OB-Company-Search-Multi-Turn-Val`](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn-Val). Access is gated: request it on the dataset page, then download with a Hugging Face token.
 - **Held-out split:** The private evaluation set used for the published leaderboard stays private so tools cannot train on it. Pass your dataset file with `--dataset <file>.json` (validated against `content_sha256` before any run starts).
 
 See [`data/README.md`](data/README.md) for the complete dataset schema.
@@ -70,7 +70,8 @@ Build the leaderboard from saved runs:
 
 - [Live leaderboard](https://openbenchmarks.com/multi-turn-company-search)
 - [Most accurate](https://openbenchmarks.com/multi-turn-company-search/most-accurate-search-api), [fastest](https://openbenchmarks.com/multi-turn-company-search/fastest-search-api) and [cheapest](https://openbenchmarks.com/multi-turn-company-search/cheapest-search-api) search APIs for research agents
-- [Hugging Face dataset](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn-Val)
+- [Hugging Face public dataset](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn)
+- [Hugging Face validation dataset](https://huggingface.co/datasets/openbenchmarks/OB-Company-Search-Multi-Turn-Val)
 - [`llms.txt`](https://openbenchmarks.com/llms.txt)
 
 ## Related benchmarks
