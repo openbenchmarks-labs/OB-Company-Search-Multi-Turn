@@ -55,10 +55,12 @@ def score_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
     supported = 0
     if artifact.get("result", {}).get("status") == "ok" and not artifact.get("parse_error"):
         for index, company in enumerate(artifact.get("parsed_companies") or []):
-            domain_key = f"domain:{_domain(company.get('domain'))}"
+            domain = _domain(company.get("domain"))
+            domain_key = f"domain:{domain}"
             name_key = f"name:{_name(company.get('name'))}"
-            identity = lookup.get(domain_key) if _domain(company.get("domain")) else None
-            identity = identity or lookup.get(name_key) or f"prediction:{index}:{name_key}"
+            identity = lookup.get(domain_key) if domain else None
+            # Unmatched entries on one domain are one wrong company, whatever names they carry.
+            identity = identity or lookup.get(name_key) or f"prediction:{domain_key if domain else f'{index}:{name_key}'}"
             if identity not in predicted and company.get("cited_urls"):
                 supported += 1
             predicted.add(identity)
