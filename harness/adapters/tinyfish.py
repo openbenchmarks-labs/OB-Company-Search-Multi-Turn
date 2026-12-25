@@ -1,4 +1,4 @@
-"""TinyFish: search, and the fetch API as the page fetch."""
+"""TinyFish: search (OBJECTIVE_SEARCH -> purpose), and the fetch API as the page fetch."""
 
 from __future__ import annotations
 
@@ -9,11 +9,19 @@ from .. import tool_api
 from ..tool_api import VendorCall, VendorSpec, hit, page
 
 
-def search(spec: VendorSpec, query: str, max_results: int) -> VendorCall:
+OBJECTIVE_SEARCH = True
+_MAX_PURPOSE_CHARS = 2000
+
+
+def search(spec: VendorSpec, query: str, max_results: int, objective: str | None = None) -> VendorCall:
+    purpose = ((objective or "").strip() or query)[:_MAX_PURPOSE_CHARS]
+    params: dict[str, Any] = {"query": query}
+    if purpose:
+        params["purpose"] = purpose
     return tool_api.request(
         method="GET", url="https://api.search.tinyfish.ai",
         headers={"X-API-Key": os.environ["TINYFISH_API_KEY"], "Accept": "application/json"},
-        params={"query": query}, timeout=45,
+        params=params, timeout=45,
     )
 
 
