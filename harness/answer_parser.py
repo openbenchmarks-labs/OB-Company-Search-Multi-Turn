@@ -23,9 +23,12 @@ def normalize_domain(value: str | None) -> str | None:
     raw = str(value or "").strip().lower()
     if not raw:
         return None
-    if "://" in raw:
-        raw = urlparse(raw).hostname or ""
-    raw = raw.split("/")[0].split(":")[0].removeprefix("www.").strip(".")
+    if "://" in raw or raw.startswith("//"):
+        try:
+            raw = urlparse(raw).hostname or ""
+        except ValueError:
+            return None
+    raw = re.split(r"[/?#]", raw, maxsplit=1)[0].split(":")[0].removeprefix("www.").strip(".")
     if not raw or "." not in raw or not re.fullmatch(r"[a-z0-9.-]+", raw):
         return None
     return raw
@@ -33,14 +36,17 @@ def normalize_domain(value: str | None) -> str | None:
 
 def _url(value: Any) -> str | None:
     raw = str(value or "").strip()
-    parsed = urlparse(raw)
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
     return raw if parsed.scheme in {"http", "https"} and parsed.hostname else None
 
 
 def parse_company_set(raw: str) -> list[ParsedCompany]:
     try:
         payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, TypeError) as exc:
         raise ValueError(f"final response is not JSON: {exc}") from exc
     if not isinstance(payload, dict) or not isinstance(payload.get("companies"), list):
         raise ValueError("final response must be an object with a companies array")
@@ -53,9 +59,23 @@ def parse_company_set(raw: str) -> list[ParsedCompany]:
         if not name:
             raise ValueError(f"company {index} has no name")
         domain = normalize_domain(item.get("domain"))
-        urls = list(dict.fromkeys(filter(None, (_url(value) for value in item.get("cited_urls") or []))))
+        raw_urls = item.get("cited_urls")
+        if isinstance(raw_urls, str):
+            url_items: list[Any] = [raw_urls]
+        elif isinstance(raw_urls, list):
+            url_items = raw_urls
+        else:
+            url_items = []
+        urls = list(dict.fromkeys(filter(None, (_url(value) for value in url_items))))
         evidence: list[dict[str, str]] = []
-        for row in item.get("evidence") or []:
+        raw_evidence = item.get("evidence")
+        if isinstance(raw_evidence, dict):
+            evidence_items: list[Any] = [raw_evidence]
+        elif isinstance(raw_evidence, list):
+            evidence_items = raw_evidence
+        else:
+            evidence_items = []
+        for row in evidence_items:
             if not isinstance(row, dict):
                 continue
             url = _url(row.get("url"))
