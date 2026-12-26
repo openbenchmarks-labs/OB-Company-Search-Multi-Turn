@@ -45,6 +45,12 @@ def _gold_lookup(gold: list[dict[str, Any]]) -> tuple[set[str], dict[str, str]]:
             normalized = _name(name)
             if normalized:
                 lookup[f"name:{normalized}"] = identity
+                for prefix in ("formerly known as ", "formerly "):
+                    if normalized.startswith(prefix):
+                        stripped = normalized[len(prefix):].strip()
+                        if stripped:
+                            lookup[f"name:{stripped}"] = identity
+                        break
     return identities, lookup
 
 

@@ -141,6 +141,31 @@ class JudgeTest(unittest.TestCase):
         artifact["parsed_companies"][0].update(name="Justo", domain=None)
         self.assertEqual(score_artifact(artifact)["true_positive"], 1)
 
+    def test_formerly_prefixed_gold_alias_matches_plain_former_name(self) -> None:
+        artifact = _artifact(1, correct=True)
+        artifact["case"]["gold"][0].update(
+            entity_key="entity:quantive",
+            name="Quantive",
+            domain="quantive.com",
+            aliases=["Formerly, Gtmhub"],
+        )
+        artifact["parsed_companies"][0].update(name="Gtmhub", domain=None)
+        score = score_artifact(artifact)
+        self.assertEqual(score["true_positive"], 1)
+        self.assertEqual(score["false_positive"], 0)
+        self.assertEqual(score["false_negative"], 0)
+
+    def test_formerly_known_as_alias_matches_plain_name(self) -> None:
+        artifact = _artifact(1, correct=True)
+        artifact["case"]["gold"][0].update(
+            entity_key="entity:quantive",
+            name="Quantive",
+            domain="quantive.com",
+            aliases=["Formerly known as Gtmhub"],
+        )
+        artifact["parsed_companies"][0].update(name="Gtmhub", domain=None)
+        self.assertEqual(score_artifact(artifact)["true_positive"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
