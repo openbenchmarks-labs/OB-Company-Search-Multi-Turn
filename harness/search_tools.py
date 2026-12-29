@@ -28,6 +28,7 @@ TOOLS = (
     "you",
     "keenable",
     "octen",
+    "jevlin",
     "openai",
 )
 ADAPTERS = {tool: import_module(f"{__package__}.adapters.{tool}") for tool in TOOLS}
