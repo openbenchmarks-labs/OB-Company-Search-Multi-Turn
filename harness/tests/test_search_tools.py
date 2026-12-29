@@ -109,6 +109,7 @@ class SearchToolsTest(unittest.TestCase):
                 "parallel_fast", "parallel_turbo", "seltz_companies", "serp",
                 "tavily_advanced", "tavily_basic", "you_highlights", "you_highlights_standard", "you_highlights_pro", "tinyfish", "perplexity",
                 "keenable_pro", "keenable_realtime", "octen_premier", "openai_web_search",
+                "jevlin_fast_standard", "jevlin_fast_economy",
             },
         )
         capabilities = {row["vendor"]: row for row in capability_inventory()}
@@ -151,6 +152,8 @@ class SearchToolsTest(unittest.TestCase):
         }
         fixtures["you_highlights_standard"] = fixtures["you_highlights_pro"] = fixtures["you_highlights"]
         fixtures["octen_premier"] = {"data": {"results": [{"url": "https://a.test", "title": "A", "highlight": "one"}]}}
+        fixtures["jevlin_fast_standard"] = {"merged": [{"url": "https://a.test", "title": "A", "excerpt": "one"}]}
+        fixtures["jevlin_fast_economy"] = fixtures["jevlin_fast_standard"]
         fixtures["nimble_lite"] = {"results": [{"url": "https://a.test", "title": "A", "description": "one"}]}
         fixtures["nimble_standard"] = fixtures["nimble_lite"]
         fixtures["keenable_realtime"] = fixtures["keenable_pro"]

@@ -1,0 +1,26 @@
+tool: jevlin
+# Jevlin's fast tier under its two presets (economy: Serper and Parallel fast; standard adds Exa lite). The merged
+# list is the result list, and the response cache is bypassed. Search only. List prices: docs.jevlin.ai/use/pricing.
+setups:
+  jevlin_fast_standard:
+    provider_slug: jevlin-fast-standard
+    provider_name: Jevlin fast standard
+    config_slug: jevlin-fast-standard
+    endpoint: POST /v1/search tier=fast fast_set=standard
+    env_keys: [JEVLIN_API_KEY]
+    native_fetch: false
+    search_only: true
+    request_config: {tier: fast, fast_set: standard, site_operator_policy: domain_filter}
+    pricing:
+      search_usd: 0.0053
+  jevlin_fast_economy:
+    provider_slug: jevlin-fast-economy
+    provider_name: Jevlin fast economy
+    config_slug: jevlin-fast-economy
+    endpoint: POST /v1/search tier=fast fast_set=economy
+    env_keys: [JEVLIN_API_KEY]
+    native_fetch: false
+    search_only: true
+    request_config: {tier: fast, fast_set: economy, site_operator_policy: domain_filter}
+    pricing:
+      search_usd: 0.0013
