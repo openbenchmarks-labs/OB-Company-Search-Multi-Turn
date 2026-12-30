@@ -182,12 +182,18 @@ def build_leaderboard(
     if len(protocols) != 1:
         raise ValueError(f"artifacts were made with different agent protocols: {sorted(map(str, protocols))}")
     settings: dict[str, set[str]] = defaultdict(set)
+    requests_by_setup: dict[tuple[str, str], set[str]] = defaultdict(set)
     for artifact in artifact_list:
         agent = {k: v for k, v in (artifact.get("agent_config") or {}).items() if not k.endswith("_usd_per_million")}
         settings[artifact["research_mode"]].add(json.dumps(agent, sort_keys=True))
+        setup = (artifact["research_mode"], artifact["vendor_key"])
+        requests_by_setup[setup].add(json.dumps(artifact["vendor"].get("request_config"), sort_keys=True))
     mixed = sorted(mode for mode, values in settings.items() if len(values) != 1)
     if mixed:
         raise ValueError(f"setups in {', '.join(mixed)} ran with different agent settings (model, budgets or effort)")
+    for (mode, vendor), requests in requests_by_setup.items():
+        if len(requests) > 1:
+            raise ValueError(f"{mode}/{vendor} ran with different tool settings (request_config)")
     assert_mode_allowed({a["vendor_key"] for a in artifact_list if a["research_mode"] == "search_and_fetch"},
                         "search_and_fetch")
     # Pages read by our own page reader, removed in favour of each tool's own fetch, never reach a board.

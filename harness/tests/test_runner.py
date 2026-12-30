@@ -13,6 +13,7 @@ from harness.agent import AgentConfig, AgentResult, model_cost_from_responses, r
 from harness.answer_parser import parse_company_set
 from harness.dataset import SCHEMA_VERSION, content_sha256, entity_key
 from harness.runner import RunnerConfig, execute, runner_plan
+from harness.search_tools import VENDORS
 from harness.tool_api import VendorCall
 
 
@@ -154,6 +155,35 @@ class RunnerTest(unittest.TestCase):
                     execute(edit(config), object())
                 run.assert_not_called()
                 self.assertEqual({path: path.read_text() for path in saved}, saved)
+
+    def test_resume_refuses_changed_tool_request_before_any_call(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = _two_question_config(root, ("firecrawl",))
+            answer = AgentResult("q", "firecrawl", json.dumps({"companies": []}), "ok", None, 10)
+            original = replace(VENDORS["firecrawl"], request_config={})
+            with patch.dict(VENDORS, firecrawl=original), patch("harness.runner.run_agent", return_value=answer):
+                execute(replace(config, query_limit=1), object())
+            saved = {path: path.read_bytes() for path in config.output_dir.rglob("trial-*.json")}
+            self.assertEqual(len(saved), 1)
+            enriched = replace(original, request_config={"enrichment": True})
+            with patch.dict(VENDORS, firecrawl=enriched), patch("harness.runner.run_agent", return_value=answer) as run:
+                with self.assertRaisesRegex(ValueError, "different tool settings.*new --out-dir"):
+                    execute(config, object())
+                run.assert_not_called()
+            self.assertEqual({path: path.read_bytes() for path in config.output_dir.rglob("trial-*.json")}, saved)
+
+    def test_resume_allows_reordered_request_and_updated_price(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            config = _two_question_config(Path(temporary), ("firecrawl",))
+            answer = AgentResult("q", "firecrawl", json.dumps({"companies": []}), "ok", None, 10)
+            original = replace(VENDORS["firecrawl"], request_config={"enrichment": True, "limit": 10})
+            with patch.dict(VENDORS, firecrawl=original), patch("harness.runner.run_agent", return_value=answer):
+                execute(config, object())
+            updated = replace(original, request_config={"limit": 10, "enrichment": True}, search_unit_cost_usd=0.01)
+            with patch.dict(VENDORS, firecrawl=updated), patch("harness.runner.run_agent") as run:
+                execute(config, object())
+                run.assert_not_called()
 
     def test_search_only_rejects_fetch_budget(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
