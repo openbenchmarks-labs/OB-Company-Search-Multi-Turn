@@ -154,6 +154,7 @@ def _completed_trials(
     }
     complete = set()
     for vendor in config.vendor_keys:
+        request_config = json.dumps(VENDORS[vendor].request_config, sort_keys=True)
         for case in cases:
             for trial in range(1, config.trial_count + 1):
                 path = _artifact_path(config, receipt["slug"], vendor, case["case_key"], trial)
@@ -173,6 +174,10 @@ def _completed_trials(
                 if (artifact["dataset"] != receipt or saved_agent != agent or protocol != PROTOCOL_VERSION
                         or bool(artifact.get("latency")) != config.latency):
                     raise ValueError(f"trial {path} used different run inputs; use a new --out-dir")
+                saved_vendor = artifact.get("vendor")
+                saved_request = saved_vendor.get("request_config") if isinstance(saved_vendor, dict) else None
+                if json.dumps(saved_request, sort_keys=True) != request_config:
+                    raise ValueError(f"trial {path} used different tool settings for {vendor}; use a new --out-dir")
                 if not result.get("stop_reason") and (status == "ok" or (status == "error" and not config.retry_errors)):
                     complete.add(path)
     return complete

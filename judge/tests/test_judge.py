@@ -116,6 +116,28 @@ class JudgeTest(unittest.TestCase):
         repriced[0]["agent_config"]["model_input_usd_per_million"] = 5.0
         self.assertEqual(len(build_leaderboard(repriced)["boards"]["search_only"]), 1)
 
+    def test_board_refuses_different_requests_under_one_tool_key(self) -> None:
+        artifacts = [_artifact(trial, correct=True) for trial in (1, 2, 3)]
+        for artifact in artifacts:
+            artifact["vendor"]["request_config"] = {"options": {"depth": "lite"}}
+        artifacts[1]["vendor"]["request_config"]["options"]["depth"] = "full"
+        with self.assertRaisesRegex(ValueError, "search_only/brave.*different tool settings"):
+            build_leaderboard(artifacts)
+
+    def test_tool_settings_are_per_setup_and_ignore_prices_and_key_order(self) -> None:
+        artifacts = []
+        for key in ("brave", "serp"):
+            for trial in (1, 2, 3):
+                artifact = _artifact(trial, correct=True)
+                artifact["vendor_key"] = key
+                settings = {"provider": key, "count": 10}
+                artifact["vendor"].update(
+                    request_config=settings if trial == 1 else dict(reversed(settings.items())),
+                    search_unit_cost_usd=trial * 0.001,
+                )
+                artifacts.append(artifact)
+        self.assertEqual(len(build_leaderboard(artifacts)["boards"]["search_only"]), 2)
+
     def test_a_search_and_fetch_board_with_a_search_only_setup_is_refused(self) -> None:
         artifacts = [_artifact(trial, correct=True) for trial in (1, 2, 3)]
         for artifact in artifacts:
